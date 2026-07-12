@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html class="dark">
+<head><script src="https://cdn.tailwindcss.com"></script></head>
+<body class="bg-slate-950 text-slate-200 p-8 min-h-screen">
+    <div class="max-w-xl mx-auto bg-slate-900 p-8 rounded-2xl border border-slate-800">
+        <h1 class="text-2xl font-black text-indigo-400 mb-6 uppercase">Stubborn Master</h1>
+        <button id="upload-btn" class="w-full py-6 bg-slate-800 border-2 border-dashed border-slate-700 rounded-xl hover:border-indigo-500 transition">Drop File Here</button>
+        <input type="file" id="file" class="hidden">
+
+        <div id="res" class="hidden mt-8 space-y-6 pt-8 border-t border-slate-800">
+            <audio id="player" controls class="w-full bg-slate-800 rounded-lg"></audio>
+            <div id="experts" class="space-y-3"></div>
+            <div class="grid grid-cols-2 gap-2">
+                <button id="orig" class="py-3 bg-slate-800 rounded text-xs font-bold">ORIGINAL</button>
+                <button id="mast" class="py-3 bg-indigo-600 rounded text-xs font-bold">MASTERED</button>
+            </div>
+            <a id="dl" class="block text-center py-3 bg-emerald-800 rounded text-xs font-bold">Download Master</a>
+        </div>
+    </div>
+    <script>
+        const d = document, p = d.getElementById('player');
+        d.getElementById('upload-btn').onclick = () => d.getElementById('file').click();
+        
+        d.getElementById('file').onchange = async (e) => {
+            const fd = new FormData(); fd.append('file', e.target.files[0]);
+            const res = await fetch('http://127.0.0.1:8001/api/master', { method: 'POST', body: fd });
+            const data = await res.json();
+            
+            // Render Expert Bars
+            const expertsDiv = d.getElementById('experts');
+            expertsDiv.innerHTML = '<h3 class="text-xs text-slate-500 font-bold uppercase">Expert Routing Weights</h3>';
+            ['HipHop', 'EDM', 'Acoustic', 'Metal'].forEach((name, i) => {
+                const w = (data.ratios[i]*100).toFixed(1);
+                expertsDiv.innerHTML += `<div><div class="flex justify-between text-[10px] uppercase"><span>${name}</span><span>${w}%</span></div>
+                <div class="h-1 bg-slate-700 rounded-full mt-1"><div class="h-1 bg-indigo-500 rounded-full" style="width:${w}%"></div></div></div>`;
+            });
+
+            const o = `http://127.0.0.1:8001${data.orig}`, m = `http://127.0.0.1:8001${data.mast}?t=${Date.now()}`;
+            p.src = m;
+            d.getElementById('orig').onclick = () => { const t = p.currentTime; p.src = o; p.currentTime = t; p.play(); };
+            d.getElementById('mast').onclick = () => { const t = p.currentTime; p.src = m; p.currentTime = t; p.play(); };
+            d.getElementById('dl').href = m;
+            d.getElementById('res').classList.remove('hidden');
+        };
+    </script>
+</body>
+</html>
