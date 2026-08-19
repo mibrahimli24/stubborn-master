@@ -10,3 +10,4 @@ pedalboard==0.9.22
 torch==2.7.1
 scikit-learn==1.7.0
 joblib==1.5.1
+httpx==0.28.1
