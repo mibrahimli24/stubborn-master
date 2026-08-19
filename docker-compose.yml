@@ -1,0 +1,15 @@
+services:
+  app:
+    build:
+      context: .
+      pull: true
+    ports:
+      - "8001:8001"
+    env_file:
+      - .env
+    volumes:
+      - stubborn_storage:/app/web_storage
+    restart: unless-stopped
+
+volumes:
+  stubborn_storage:

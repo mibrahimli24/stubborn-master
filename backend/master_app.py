@@ -5,13 +5,27 @@ import librosa
 import numpy as np
 from pedalboard import Pedalboard, Compressor, Gain, Limiter, PeakFilter, HighShelfFilter
 import pyloudnorm as pyln
-from model import MasteringBrain
+from backend.model import MasteringBrain
 import joblib
+from pathlib import Path
+from functools import lru_cache
 
-def run_production_master(input_path, output_path):
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+GENRES = ["hiphop", "edm", "acoustic", "metal"]
+
+
+@lru_cache(maxsize=1)
+def get_inference_engine():
     brain = MasteringBrain()
-    brain.load_state_dict(torch.load("mastering_brain.pth", map_location=torch.device('cpu')))
+    brain.load_state_dict(torch.load(PROJECT_ROOT / "mastering_brain.pth", map_location=torch.device("cpu")))
     brain.eval()
+    scaler = joblib.load(PROJECT_ROOT / "feature_scaler.pkl")
+    return brain, scaler
+
+
+def run_production_master(input_path, output_path, genre="auto", blend=None, eq_override=None):
+    brain, scaler = get_inference_engine()
     
     y, sr = sf.read(input_path)
     y_mono = librosa.to_mono(y.T) if len(y.shape) > 1 else y
@@ -38,14 +52,24 @@ def run_production_master(input_path, output_path):
     # 4. Combine into exact 25-element feature vector (matches training)
     features = np.array(norm_mels + norm_mfcc + norm_rolloff)
     
-    print(f"DEBUG: Feature vector shape: {features.shape} (should be (25,))")
-    
     # 5. Run through model
-    X_in = torch.tensor(joblib.load("feature_scaler.pkl").transform(features.reshape(1, -1)), dtype=torch.float32)
+    X_in = torch.tensor(scaler.transform(features.reshape(1, -1)), dtype=torch.float32)
     
     with torch.no_grad():
-        ratios = brain.gating_network(X_in).squeeze().numpy()
-        bp = torch.tanh(brain(X_in)).squeeze().numpy()
+        auto_ratios = brain.gating_network(X_in).squeeze()
+        if blend is not None:
+            ratios_tensor = torch.tensor(blend, dtype=torch.float32)
+            ratios = (ratios_tensor / ratios_tensor.sum()).numpy()
+            expert_outputs = torch.stack([expert(X_in) for expert in brain.experts], dim=1)
+            bp = torch.tanh(torch.sum(expert_outputs * ratios_tensor.view(1, 4, 1), dim=1)).squeeze().numpy()
+        elif genre in GENRES:
+            genre_index = GENRES.index(genre)
+            ratios = np.zeros(4, dtype=np.float32)
+            ratios[genre_index] = 1.0
+            bp = torch.tanh(brain.experts[genre_index](X_in)).squeeze().numpy()
+        else:
+            ratios = auto_ratios.numpy()
+            bp = torch.tanh(brain(X_in)).squeeze().numpy()
     
     # Map model outputs to DSP parameters (using training multipliers)
     # Output 0: Low-End Gain (100Hz) - trained with 6.0x
@@ -54,9 +78,10 @@ def run_production_master(input_path, output_path):
     low_gain_db = bp[0] * 6.0
     mid_gain_db = bp[1] * 8.0
     high_gain_db = bp[2] * 8.0
-    
-    print(f"Genre Routing (ratios): HipHop={ratios[0]:.2%} | EDM={ratios[1]:.2%} | Acoustic={ratios[2]:.2%} | Metal={ratios[3]:.2%}")
-    print(f"EQ Settings: Low={low_gain_db:+.2f}dB | Mid={mid_gain_db:+.2f}dB | High={high_gain_db:+.2f}dB")
+    if eq_override:
+        low_gain_db = float(eq_override.get("low", low_gain_db))
+        mid_gain_db = float(eq_override.get("mid", mid_gain_db))
+        high_gain_db = float(eq_override.get("high", high_gain_db))
     
     # 6. Process Audio with trained EQ parameters only
     board = Pedalboard([
@@ -81,8 +106,6 @@ def run_production_master(input_path, output_path):
     
     final_audio = final_board(processed, sr)
     sf.write(output_path, final_audio, sr)
-    
-    print(f"✔ Mastering complete! Output loudness: -14.0 LUFS | Expert routing applied\n")
     
     return {"ratios": ratios.tolist()}
 

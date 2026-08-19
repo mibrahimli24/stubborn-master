@@ -5,6 +5,38 @@ An intelligent, ML-powered audio mastering engine that automatically optimizes y
 **Status:** ✅ Production Ready (v1.0)  
 **Last Updated:** July 12, 2026
 
+### Deployment
+
+Local production-style launch:
+
+```powershell
+Copy-Item .env.example .env
+python -m backend.server
+```
+
+Container launch:
+
+```powershell
+docker compose up --build
+```
+
+The readiness endpoint is `GET /health`. The container runs one Uvicorn process, keeps `web_storage` in a named volume, installs the system audio libraries needed for common formats, and runs as a non-root user. Scale containers at the platform/load-balancer layer rather than adding workers inside this image.
+
+### Training Expansion
+
+The current trained matrix contains 45 tracks: the original local WAV set plus 16 individually downloaded FMA tracks. The FMA records are stored in `corpus/manifest.jsonl` with source, artist, title, track ID, genre family, and Creative Commons license URL. The audio is stored under `corpus/audio/`.
+
+FMA audio is not scraped from commercial releases. The downloader accepts only CC-BY and CC-BY-SA records and retrieves tracks individually from the official FMA storage host. To reproduce the corpus setup:
+
+```powershell
+python training/download_open_corpus.py --metadata-only --limit 16
+python training/download_open_corpus.py --download-audio --limit 16
+python -m training.build_dataset --include-corpus
+python -m training.train_multi_target
+python -m training.evaluate_model
+```
+
+Training now includes explicit routing-family supervision for HipHop/Soul, EDM/Ambient/Lo-fi, Acoustic/Indie, and Metal. The latest model is `mastering_brain.pth`; each run also creates a dated backup and `training_report.json`.
 ---
 
 ## 🚀 Features
@@ -71,24 +103,27 @@ See [ROADMAP.md](ROADMAP.md) for complete feature roadmap including:
 git clone https://github.com/yourusername/stubborn-master.git
 cd stubborn-master
 ```
-
-2. **Install dependencies**
+3. **Start the server**  
 ```bash
-pip install -r requirements.txt
+python -m backend.server
+```
 ```
 
 3. **Start the server**
 ```bash
-python server.py
+├── backend/                # FastAPI, model, auth, database, exports
+│   ├── server.py
+│   ├── master_app.py
+│   └── model.py
 ```
 
-4. **Open the web interface**
+Edit `backend/server.py` to change port:
 ```
 Navigate to: http://127.0.0.1:8001
-```
+Edit `backend/master_app.py` to change target LUFS:
 
 5. **Upload and master!**
-- Click "Drop File Here" to select an audio file
+python training/retrain_from_feedback.py
 - System automatically detects genre and applies mastering
 - View expert routing percentages
 - Download the mastered track
@@ -241,6 +276,65 @@ brain.load_state_dict(torch.load("mastering_brain.pth", map_location=torch.devic
 3. Wait 5-10 seconds for processing
 4. Click "MASTERED" button to listen
 5. Click "Download Master" to save
+
+### Reference Track Matching
+1. In the "Match a reference track" section, choose a finished reference track.
+2. Choose the unmastered track to process.
+3. Click "MATCH TO REFERENCE" to align the track's three-band frequency balance and loudness with the reference.
+4. Play or download the matched result from the mastering result panel.
+
+The API endpoint is `POST /api/master-to-reference` with multipart fields `reference` and `user_track`. It returns the reference loudness, crest factor, spectrum profile, EQ adjustments, and download paths.
+
+### Tier 2 API Features
+- `POST /api/feedback` stores a 1-5 rating and optional comment for a mastered track.
+- `GET /api/history` returns recent mastering records.
+- `GET /api/export/{filename}?format=wav24|wav16|flac|mid-side` creates the selected export format.
+- `python retrain_from_feedback.py` runs the manual positive-feedback retraining pipeline and saves a timestamped model backup.
+
+MP3 export is intentionally reported as unavailable until an external encoder such as `ffmpeg` is installed; the other export formats require no extra encoder.
+
+### Push This Version to GitHub
+
+The repository is already connected to `origin` on the `main` branch. Raw datasets, downloaded corpus audio, runtime storage, and generated training matrices are intentionally ignored because they are large or machine-local. The small production checkpoint and scaler remain included so a clone can run the app.
+
+Before pushing, review the exact files Git will stage:
+
+```powershell
+git status --short
+git add -A
+git status --short
+git diff --cached --stat
+```
+
+The current branch is `main` and the remote is `https://github.com/mibrahimli24/stubborn-master.git`. Push the reviewed changes with:
+
+```powershell
+git commit -m "Prepare production mastering platform"
+git push origin main
+```
+
+GitHub Actions will then run compilation and the API release suite from `.github/workflows/ci.yml`. Do not force-push or use `git reset --hard`; the previous Tier 1 commit is already on the remote and these changes should be added on top of it.
+
+### Tier 1 Controls
+- Select `Auto-detect`, a forced genre expert, or `Custom blend` before mastering.
+- Save EQ presets and apply them from the preset selector.
+- Upload multiple tracks in the Batch mastering section and download one ZIP archive.
+- Use the two waveform canvases and A/B controls to compare the original and mastered audio.
+- Metrics and mastering history are returned by the API and shown in the result panel.
+
+The repository now includes `backend/`, `analysis/`, `training/`, and `frontend/` organization folders. Root scripts remain as compatibility entry points for the existing local workflow.
+
+### Advanced and Business APIs
+- `GET /api/styles` and `POST /api/master-in-style?style=...` provide reusable mastering styles.
+- `POST /api/enhance-vocals` applies confidence-guided presence, warmth, de-essing, and limiting.
+- `POST /api/loudness-check` returns LUFS, crest factor, warnings, and recommendations.
+- `POST /api/mix-assistant` accepts stem labels and returns level, pan, effect, and phase guidance.
+- `POST /api/auth/register` and `/api/auth/login` issue signed expiring bearer tokens.
+- Authenticated accounts receive the free monthly quota; `/api/subscription/activate?tier=pro|studio` enables local tier testing.
+- `POST /api/master-remote` is the authenticated endpoint for DAW/script integrations.
+- `GET /api/admin/stats` and `admin.html` provide protected local operations analytics.
+
+Live Stripe checkout remains disabled until `STRIPE_SECRET_KEY` and price IDs are configured. Vocal enhancement is intentionally confidence-guided until paired vocal training data is available; this is safer than shipping an untrained neural model.
 
 ### Command Line
 ```bash

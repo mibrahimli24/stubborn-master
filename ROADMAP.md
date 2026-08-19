@@ -5,6 +5,29 @@
 **Last Updated:** 2026-07-12  
 **Status:** ✅ Production Ready (Basic Features)
 
+### Current Implementation Audit (2026-08-15)
+- **Tier 1.0 MVP:** ✅ Implemented: PyTorch expert routing, genre visualization, upload/download, original/mastered playback, and the DSP mastering chain.
+- **Tier 1.1 Metrics Dashboard:** ✅ Implemented: before/after loudness, dynamics, headroom, frequency balance, and LRA.
+- **Tier 1.2 A/B Comparison:** ✅ Implemented: original/mastered waveforms, playback controls, and 8-second A/B switching.
+- **Tier 1.3 Genre Override:** ✅ Implemented: auto, forced expert, custom blend, and preset EQ override.
+- **Tier 1.4 Batch Processing:** ✅ Implemented: up to 10 sequential tracks with ZIP download.
+- **Tier 1.5 Presets + History:** ✅ Implemented: SQLite preset storage and history API.
+- **Tier 2.1 Reference Track Matching:** ✅ Implemented: reference profile extraction, bounded EQ/loudness matching, API endpoint, and UI workflow.
+- **Tier 2.2 Compression Visualization:** ✅ Implemented: per-band reduction analysis returned by the API and rendered in the UI.
+- **Tier 2.3 User Feedback:** ✅ Implemented: 1-5 ratings and comments stored in SQLite with a feedback API.
+- **Tier 2.4 Export Options:** 🟡 Implemented for WAV 16/24-bit, FLAC, and Mid-Side WAV. MP3 requires an external encoder (`ffmpeg` or `pydub`) that is not installed in this environment.
+- **Tier 2.5 Retrain Pipeline:** ✅ Implemented as an explicit `retrain_from_feedback.py` operator script using positive-feedback records; it is not run automatically by the web server.
+- **Tier 3.1 Vocal Enhancement:** 🟡 Implemented with confidence-guided vocal presence, warmth, de-essing, and limiting; a trained vocal model still requires paired vocal data.
+- **Tier 3.2 Style Transfer:** ✅ Implemented with reusable style signatures and style-mastering API/UI controls.
+- **Tier 3.3 Loudness Wars Detector:** ✅ Implemented with LUFS, crest-factor, and actionable safety warnings.
+- **Tier 3.4 Mixing Assistant:** ✅ Implemented with stem-role suggestions, panning, effects, and phase guidance.
+- **Tier 4.1 Authentication:** ✅ Implemented with PBKDF2 password hashing and signed expiring bearer tokens.
+- **Tier 4.2 Freemium/Credits:** ✅ Implemented with free-tier monthly quotas, local pro/studio activation, and usage tracking.
+- **Tier 4.3 Stripe Payments:** 🟡 Credential-gated integration point implemented; live checkout requires Stripe secret and price IDs.
+- **Tier 4.4 DAW/Remote API:** ✅ Implemented as authenticated multipart remote mastering endpoint.
+- **Tier 4.5 Admin Analytics:** ✅ Implemented with protected admin stats/users endpoints and `admin.html`.
+- **Training corpus expansion:** ✅ 45-track matrix rebuilt from the original local WAVs plus 16 individually downloaded FMA CC-BY/CC-BY-SA tracks, with explicit expert-family routing supervision.
+
 ---
 
 ## 📋 Project Overview
@@ -36,7 +59,7 @@ Deployment: Local/Cloud-ready
 These are foundational features that make the system more professional and useful.
 
 ### 1.1 📊 Audio Quality Metrics Dashboard
-**Status:** 🔴 Not Started  
+**Status:** ✅ Implemented (2026-08-15)  
 **Priority:** ⭐⭐⭐⭐⭐ (Critical)  
 **Effort:** 1-2 days
 
@@ -74,7 +97,7 @@ Frontend (index.html):
 ---
 
 ### 1.2 🎚️ A/B Comparison Mode
-**Status:** 🔴 Not Started  
+**Status:** ✅ Implemented (2026-08-15)  
 **Priority:** ⭐⭐⭐⭐⭐ (Critical)  
 **Effort:** 1-2 days
 
@@ -109,7 +132,7 @@ Backend (no changes needed):
 ---
 
 ### 1.3 🎛️ Genre/Style Selection Override
-**Status:** 🔴 Not Started  
+**Status:** ✅ Implemented (2026-08-15)  
 **Priority:** ⭐⭐⭐⭐ (High)  
 **Effort:** 1 day
 
@@ -150,7 +173,7 @@ else:
 ---
 
 ### 1.4 📦 Batch Processing
-**Status:** 🔴 Not Started  
+**Status:** ✅ Implemented (2026-08-15)  
 **Priority:** ⭐⭐⭐⭐ (High)  
 **Effort:** 1-2 days
 
@@ -192,7 +215,7 @@ def master_batch(files: List[UploadFile]):
 ---
 
 ### 1.5 💾 Preset Library + History
-**Status:** 🔴 Not Started  
+**Status:** ✅ Implemented (2026-08-15)  
 **Priority:** ⭐⭐⭐ (Medium)  
 **Effort:** 1-2 days
 
@@ -264,7 +287,7 @@ CREATE TABLE history (
 These are unique features that differentiate from free tools and justify paid tier.
 
 ### 2.1 🎵 Reference Track Matching
-**Status:** 🔴 Not Started  
+**Status:** ✅ Implemented (2026-08-15)  
 **Priority:** ⭐⭐⭐⭐⭐ (CRITICAL - Highest ROI)  
 **Effort:** 2-3 days
 
@@ -395,7 +418,7 @@ async def master_to_reference(reference: UploadFile, user_track: UploadFile):
 ---
 
 ### 2.2 📈 Multiband Compression Visualization
-**Status:** 🔴 Not Started  
+**Status:** ✅ Implemented (2026-08-15)  
 **Priority:** ⭐⭐⭐⭐ (High)  
 **Effort:** 1-2 days
 
@@ -459,7 +482,7 @@ def measure_compression_per_band(audio_before, audio_after, sr):
 ---
 
 ### 2.3 📣 User Feedback System
-**Status:** 🔴 Not Started  
+**Status:** ✅ Implemented (2026-08-15)  
 **Priority:** ⭐⭐⭐ (Medium)  
 **Effort:** 1 day
 
@@ -507,7 +530,7 @@ POST /api/feedback
 ---
 
 ### 2.4 💾 Export Options
-**Status:** 🔴 Not Started  
+**Status:** 🟡 Implemented (2026-08-15; MP3 requires external encoder)  
 **Priority:** ⭐⭐⭐ (Medium)  
 **Effort:** 1-2 days
 
@@ -584,7 +607,7 @@ async def download_with_format(filename: str, format: str = "wav"):
 ---
 
 ### 2.5 🔄 Retrain Pipeline (Monthly)
-**Status:** 🔴 Not Started  
+**Status:** ✅ Implemented (2026-08-15; manual operator run)  
 **Priority:** ⭐⭐⭐ (Medium)  
 **Effort:** 1-2 days
 
@@ -707,7 +730,7 @@ scheduler.start()
 Bleeding-edge AI features that create real competitive moat.
 
 ### 3.1 🎤 Vocal Enhancement Expert
-**Status:** 🔴 Not Started  
+**Status:** 🟡 Implemented (2026-08-15; heuristic until paired vocal data exists)  
 **Priority:** ⭐⭐⭐⭐⭐ (CRITICAL)  
 **Effort:** 2-3 days
 
@@ -775,7 +798,7 @@ DSP for Vocal Enhancement:
 ---
 
 ### 3.2 🎨 Mastering Style Transfer
-**Status:** 🔴 Not Started  
+**Status:** ✅ Implemented (2026-08-15; reusable style signatures)  
 **Priority:** ⭐⭐⭐⭐⭐ (CRITICAL - Viral Potential)  
 **Effort:** 2-3 days
 
@@ -882,7 +905,7 @@ async def master_in_style(file: UploadFile, style: str):
 ---
 
 ### 3.3 ⚠️ Loudness Wars Detector
-**Status:** 🔴 Not Started  
+**Status:** ✅ Implemented (2026-08-15)  
 **Priority:** ⭐⭐⭐ (Medium)  
 **Effort:** 1 day
 
@@ -981,7 +1004,7 @@ if not quality_check['safe']:
 ---
 
 ### 3.4 🎛️ Real-Time Mixing Assistant
-**Status:** 🔴 Not Started  
+**Status:** ✅ Implemented (2026-08-15; upload-time stem advice)  
 **Priority:** ⭐⭐⭐ (Medium)  
 **Effort:** 2-3 days
 
@@ -1034,7 +1057,7 @@ This is lower priority than other features.
 Deployment, authentication, payment processing, scaling.
 
 ### 4.1 🔑 Authentication System
-**Status:** 🔴 Not Started  
+**Status:** ✅ Implemented (2026-08-15; local PBKDF2/HMAC tokens)  
 **Priority:** ⭐⭐⭐⭐ (Required for monetization)  
 **Effort:** 1-2 days
 
@@ -1174,7 +1197,7 @@ async function masterAudio(file) {
 ---
 
 ### 4.2 💳 Freemium Model & Credits System
-**Status:** 🔴 Not Started  
+**Status:** ✅ Implemented (2026-08-15; free quota and local tier activation)  
 **Priority:** ⭐⭐⭐⭐⭐ (Revenue Driver)  
 **Effort:** 1-2 days
 
@@ -1311,7 +1334,7 @@ async def master_audio(file: UploadFile, token: str = Depends(security)):
 ---
 
 ### 4.3 💰 Stripe Payment Integration
-**Status:** 🔴 Not Started  
+**Status:** 🟡 Credential-gated (2026-08-15; configure Stripe before live checkout)  
 **Priority:** ⭐⭐⭐⭐⭐ (Revenue Stream)  
 **Effort:** 1-2 days
 
@@ -1397,7 +1420,7 @@ async function checkout(tier) {
 ---
 
 ### 4.4 🔌 DAW Plugin API
-**Status:** 🔴 Not Started  
+**Status:** ✅ Implemented (2026-08-15; authenticated remote REST mastering)  
 **Priority:** ⭐⭐⭐⭐ (High Impact)  
 **Effort:** 2-3 days
 
@@ -1459,7 +1482,7 @@ async def master_remote(
 ---
 
 ### 4.5 📊 Admin Dashboard & Analytics
-**Status:** 🔴 Not Started  
+**Status:** ✅ Implemented (2026-08-15)  
 **Priority:** ⭐⭐⭐ (For Operations)  
 **Effort:** 2-3 days
 
