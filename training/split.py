@@ -3,6 +3,7 @@ import random
 from collections import defaultdict
 
 PARTS = {"train": 0.70, "validation": 0.15, "test": 0.15}
+SPLIT_SEED = 0  # shared by training and profiles, so profiles never use held-out songs
 
 
 class SharedArtist(ValueError):

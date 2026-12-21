@@ -1,4 +1,6 @@
 """Fit a song to a measured profile without exceeding fixed safety limits."""
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 from pedalboard import Compressor
 from scipy.ndimage import minimum_filter1d, uniform_filter1d
@@ -89,7 +91,9 @@ def _shape(audio, rate, before, profile, target_tonal, strength, target, ceiling
 
 
 def _reach_loudness(audio, rate, target, ceiling):
-    peaks, energy = 2 * db(peak_blocks(audio)), weighted_energy(audio, rate)
+    with ThreadPoolExecutor(2) as pool:
+        found, energy = pool.submit(peak_blocks, audio), weighted_energy(audio, rate)
+        peaks = 2 * db(found.result())
     inner = ceiling - 0.1  # gain movement can add a little between samples
     most = inner + MAX_PEAK_REDUCTION_DB - float(peaks.max())
 

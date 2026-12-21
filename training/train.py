@@ -14,11 +14,12 @@ from torch import nn
 
 from engine.features import MELS, WINDOW_FRAMES, windows
 from engine.genres import GENRE_IDS
+from engine.model import GenreNet
 from engine.predict import MODELS
 from training.corpus import MANIFEST, ROOT, read_manifest
-from training.prepare import FEATURES, FRAMES, load_mel, unpack
+from training.prepare import FRAMES, load_mel, unpack
 from training.release import ReleaseRefused, release
-from training.split import check_split, make_split
+from training.split import SPLIT_SEED, check_split, make_split
 
 REPORTS = ROOT / "corpus" / "cache" / "runs"
 EVAL_WINDOWS = 6
@@ -116,7 +117,7 @@ def baseline_score(train, test):
 def fit(train, validation, epochs, batch_size, seed, device):
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
-    model = GenreNetOn(device)
+    model = GenreNet().to(device)
     average = torch.optim.swa_utils.AveragedModel(model, multi_avg_fn=torch.optim.swa_utils.get_ema_multi_avg_fn(0.998),
                                                   use_buffers=True)
     mels, lengths, labels = train
@@ -153,11 +154,6 @@ def fit(train, validation, epochs, batch_size, seed, device):
     return best_state
 
 
-def GenreNetOn(device):
-    from engine.model import GenreNet
-    return GenreNet().to(device)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--epochs", type=int, default=30)
@@ -165,8 +161,8 @@ def main():
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    tracks = [t for t in read_manifest() if (FEATURES / f"{t['track_id']}.npz").exists()]
-    split = make_split(tracks, seed=0)
+    tracks = read_manifest()
+    split = make_split(tracks, SPLIT_SEED)
     check_split(split, tracks)
     genre_of = {t["track_id"]: t["genre"] for t in tracks}
     train, validation, test = (load_part(split[p], genre_of) for p in ("train", "validation", "test"))
@@ -175,7 +171,7 @@ def main():
     REPORTS.mkdir(parents=True, exist_ok=True)
     torch.save(state, REPORTS / f"seed{args.seed}.pt")
 
-    model = GenreNetOn(device)
+    model = GenreNet().to(device)
     model.load_state_dict(state)
     temperature, threshold = calibrate(predict_logits(model, *validation[:2], device), validation[2])
     logits = predict_logits(model, *test[:2], device)
@@ -189,7 +185,7 @@ def main():
         "confident": {"share": float(accepted.mean()),
                       "accuracy": float((predicted == test[2])[accepted].mean()) if accepted.any() else None},
         "temperature": temperature, "threshold": threshold,
-        "data": {"manifest_sha256": hashlib.sha256(MANIFEST.read_bytes()).hexdigest(), "split_seed": 0,
+        "data": {"manifest_sha256": hashlib.sha256(MANIFEST.read_bytes()).hexdigest(), "split_seed": SPLIT_SEED,
                  "tracks": {part: len(ids) for part, ids in split.items()}},
         "training": {"seed": args.seed, "epochs": args.epochs, "initialisation": "random"},
     }

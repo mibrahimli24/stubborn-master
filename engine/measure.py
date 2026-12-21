@@ -1,4 +1,6 @@
 """Loudness, peak, tonal balance and stereo width of a song."""
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 import pyloudnorm
 from scipy.signal import firwin, lfilter, upfirdn, welch
@@ -48,16 +50,18 @@ def peak_blocks(audio):
     audio = audio.astype(np.float32)
     count = -(-len(audio) // PEAK_BLOCK)
     padded = np.pad(audio, ((_PAD, _PAD + count * PEAK_BLOCK - len(audio)), (0, 0)))
-    peaks = np.zeros(count)
-    for start in range(0, count * PEAK_BLOCK, _CHUNK):
-        stop = min(start + _CHUNK, count * PEAK_BLOCK)
-        section = padded[start:stop + 2 * _PAD]
-        first, frames = _DELAY + 4 * _PAD, 4 * (stop - start)
-        for channel in section.T:
-            dense = np.abs(upfirdn(_UPSAMPLER, channel, 4)[first:first + frames])
-            block = dense.reshape(-1, 4 * PEAK_BLOCK).max(axis=1)
-            np.maximum(peaks[start // PEAK_BLOCK:stop // PEAK_BLOCK], block, out=peaks[start // PEAK_BLOCK:stop // PEAK_BLOCK])
-    return np.maximum(peaks, np.abs(padded[_PAD:-_PAD]).max(axis=1).reshape(count, PEAK_BLOCK).max(axis=1))
+
+    def channel_peaks(channel):
+        peaks = np.zeros(count, np.float32)
+        for start in range(0, count * PEAK_BLOCK, _CHUNK):
+            stop = min(start + _CHUNK, count * PEAK_BLOCK)
+            first, frames = _DELAY + 4 * _PAD, 4 * (stop - start)
+            dense = np.abs(upfirdn(_UPSAMPLER, channel[start:stop + 2 * _PAD], 4)[first:first + frames])
+            peaks[start // PEAK_BLOCK:stop // PEAK_BLOCK] = dense.reshape(-1, 4 * PEAK_BLOCK).max(axis=1)
+        return np.maximum(peaks, np.abs(channel[_PAD:-_PAD]).reshape(count, PEAK_BLOCK).max(axis=1))
+
+    with ThreadPoolExecutor(2) as pool:
+        return np.max(list(pool.map(channel_peaks, np.ascontiguousarray(padded.T))), axis=0).astype(np.float64)
 
 
 def true_peak_db(audio):
@@ -99,6 +103,7 @@ def width(audio):
 
 
 def measure(audio, rate):
-    level, peak = loudness(audio, rate), true_peak_db(audio)
-    return {"loudness": level, "true_peak": peak, "peak_to_loudness": peak - level,
-            "tonal": tonal_balance(audio, rate), "width": width(audio)}
+    with ThreadPoolExecutor(3) as pool:  # NumPy and SciPy release the interpreter lock here
+        level, peak, tonal = (job.result() for job in (
+            pool.submit(loudness, audio, rate), pool.submit(true_peak_db, audio), pool.submit(tonal_balance, audio, rate)))
+    return {"loudness": level, "true_peak": peak, "peak_to_loudness": peak - level, "tonal": tonal, "width": width(audio)}

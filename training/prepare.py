@@ -1,12 +1,11 @@
-"""Decode every corpus excerpt once: cache its spectrogram and its mastering measurements."""
+"""Decode every corpus excerpt once and cache its spectrogram. Unusable excerpts leave the manifest."""
 import argparse
-import json
 import os
 from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 
-from training.corpus import ROOT, read_manifest
+from training.corpus import ROOT, read_manifest, write_manifest
 
 FEATURES = ROOT / "corpus" / "cache" / "features"
 FRAMES = 1900  # about 44 seconds
@@ -26,33 +25,24 @@ def prepare(track):
 
     from engine.audio import AudioError, load_audio
     from engine.features import log_mel
-    from engine.measure import measure
 
     torch.set_num_threads(1)
-    output = FEATURES / f"{track['track_id']}.npz"
+    output = FEATURES / f"{track['track_id']}.npy"
     if output.exists():
-        return track["track_id"], None
+        return None
     try:
-        audio, rate = load_audio(ROOT / track["path"])
-        measurement = measure(audio, rate)
-        mel = log_mel(audio, rate)[:, :FRAMES]
-    except (AudioError, ValueError) as error:
-        return track["track_id"], str(error)
+        mel = log_mel(*load_audio(ROOT / track["path"]))[:, :FRAMES]
+    except AudioError as error:
+        return str(error)
     temporary = output.with_suffix(".tmp")
     with open(temporary, "wb") as handle:
-        np.savez(handle, mel=pack(mel), measurement=json.dumps(measurement))
+        np.save(handle, pack(mel))
     os.replace(temporary, output)
-    return track["track_id"], None
-
-
-def load_measurement(track_id):
-    with np.load(FEATURES / f"{track_id}.npz") as data:
-        return json.loads(str(data["measurement"]))
+    return None
 
 
 def load_mel(track_id):
-    with np.load(FEATURES / f"{track_id}.npz") as data:
-        return data["mel"]
+    return np.load(FEATURES / f"{track_id}.npy")
 
 
 def main():
@@ -60,15 +50,17 @@ def main():
     parser.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 3))
     args = parser.parse_args()
     FEATURES.mkdir(parents=True, exist_ok=True)
-    tracks, failures = read_manifest(), 0
+    tracks, usable = read_manifest(), []
     with ProcessPoolExecutor(args.workers) as pool:
-        for count, (track_id, error) in enumerate(pool.map(prepare, tracks, chunksize=8), 1):
+        for count, (track, error) in enumerate(zip(tracks, pool.map(prepare, tracks, chunksize=8)), 1):
             if error:
-                failures += 1
-                print(f"skipped {track_id}: {error}", flush=True)
+                print(f"skipped {track['track_id']}: {error}", flush=True)
+            else:
+                usable.append(track)
             if count % 1000 == 0:
                 print(f"prepared {count}/{len(tracks)}", flush=True)
-    print(f"prepared {len(tracks) - failures}, skipped {failures}")
+    write_manifest(usable)
+    print(f"prepared {len(usable)}, removed {len(tracks) - len(usable)} from the manifest")
 
 
 if __name__ == "__main__":
