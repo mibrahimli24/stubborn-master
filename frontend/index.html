@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#3a5563">
+<meta name="description" content="Identify a song's genre and master it to that genre's measured standard.">
+<title>Stubborn Master</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%233a5563'/><path d='M4 20Q10 8 16 16T28 12' fill='none' stroke='%23f2efe2' stroke-width='3.5' stroke-linecap='round'/></svg>">
+<link rel="preload" href="/vendor/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#desk">Skip to mastering</a>
+<header class="top">
+  <a class="brand" href="/" translate="no">Stubborn Master</a>
+  <nav aria-label="Sections">
+    <a href="#desk">Master</a><a href="#batch">Batch</a><a href="#reference">Match a reference</a><a href="#history">History</a>
+  </nav>
+</header>
+
+<main>
+<section class="desk" id="desk" aria-labelledby="headline">
+  <div class="intro">
+    <h1 id="headline">Put your mix where its genre lives.</h1>
+    <p id="lede">The shaded range is measured from real songs in each genre. Add an unmastered song to see where it sits, then move it in.</p>
+  </div>
+
+  <div class="face">
+    <div class="face-head">
+      <h2 id="chart-title">Tonal balance</h2>
+      <ul class="legend" id="legend" aria-label="Chart key"></ul>
+    </div>
+    <div class="plot" id="plot"></div>
+    <details class="numbers"><summary>Show these numbers as a table</summary>
+      <div class="scroll"><table id="chart-table"></table></div></details>
+  </div>
+
+  <div class="controls">
+    <form id="upload-form">
+      <label class="drop" id="drop" for="song">
+        <strong id="drop-title">Choose a song</strong>
+        <span id="drop-hint">or drop it here. WAV, FLAC, MP3, OGG or AIFF, up to 250&nbsp;MB.</span>
+        <input type="file" id="song" name="song" accept=".wav,.flac,.mp3,.ogg,.opus,.aiff,.aif">
+      </label>
+    </form>
+    <p class="status" id="status" role="status" aria-live="polite"></p>
+
+    <fieldset class="genres">
+      <legend id="genre-legend">Compare genres</legend>
+      <div id="genres"></div>
+    </fieldset>
+
+    <div id="finish" hidden>
+      <fieldset class="loudness">
+        <legend>Loudness</legend>
+        <label><input type="radio" name="loudness" value="genre" checked><span>Match the genre <b id="genre-lufs"></b></span></label>
+        <label><input type="radio" name="loudness" value="streaming"><span>Streaming level <b>−14 LUFS</b></span></label>
+      </fieldset>
+      <button class="primary" id="master" type="button">Master song</button>
+    </div>
+  </div>
+</section>
+
+<section class="result" id="result" aria-labelledby="result-title" hidden tabindex="-1">
+  <h2 id="result-title"></h2>
+  <p id="result-summary"></p>
+  <div class="player">
+    <button id="play" class="play" type="button" aria-label="Play"><svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path id="play-icon" d="M7 4l13 8-13 8z"/></svg></button>
+    <div class="switch" role="radiogroup" aria-label="Version to hear">
+      <label><input type="radio" name="version" value="original"><span>Original</span></label>
+      <label><input type="radio" name="version" value="master" checked><span>Master</span></label>
+    </div>
+    <label class="seek"><span class="sr">Position</span><input type="range" id="seek" min="0" max="1" step="0.001" value="0"></label>
+    <output id="clock">0:00</output>
+    <label class="check"><input type="checkbox" id="match" checked> Play both at the same loudness</label>
+    <audio id="audio-original" preload="auto"></audio><audio id="audio-master" preload="auto"></audio>
+  </div>
+  <div class="scroll"><table class="measures" id="measures"></table></div>
+  <div class="after">
+    <div>
+      <h3>Download</h3>
+      <p class="downloads" id="downloads"></p>
+    </div>
+    <form id="rating">
+      <h3 id="rating-title">How does it sound?</h3>
+      <div class="stars" role="group" aria-labelledby="rating-title"></div>
+      <p role="status" id="rating-status"></p>
+    </form>
+  </div>
+</section>
+
+<section class="more" aria-label="Other tools">
+  <form id="batch">
+    <h2>Master a batch</h2>
+    <p>Up to 10 songs. Each is matched to its own genre; unclear ones are listed so you can master them above.</p>
+    <label class="file"><span>Songs</span><input type="file" name="files" multiple required accept=".wav,.flac,.mp3,.ogg,.opus,.aiff,.aif"></label>
+    <button type="submit">Master batch</button>
+    <div class="outcome" role="status"></div>
+  </form>
+  <form id="reference">
+    <h2>Match a reference</h2>
+    <p>Use one finished song as the target instead of a genre.</p>
+    <label class="file"><span>Finished reference</span><input type="file" name="reference" required accept=".wav,.flac,.mp3,.ogg,.opus,.aiff,.aif"></label>
+    <label class="file"><span>Your song</span><input type="file" name="file" required accept=".wav,.flac,.mp3,.ogg,.opus,.aiff,.aif"></label>
+    <button type="submit">Match reference</button>
+    <div class="outcome" role="status"></div>
+  </form>
+  <section id="history" aria-labelledby="history-title">
+    <h2 id="history-title">History</h2>
+    <div class="scroll" id="history-list"></div>
+  </section>
+</section>
+</main>
+<footer>For non-commercial use. Genre ranges come from Creative Commons music in the MTG-Jamendo dataset unless replaced with your own references.</footer>
+<dialog id="confirm" aria-labelledby="confirm-title">
+  <h2 id="confirm-title">This song may already be mastered</h2>
+  <p id="confirm-text"></p>
+  <form method="dialog"><button value="cancel">Keep it as it is</button><button class="primary" value="ok">Master it anyway</button></form>
+</dialog>
+<script src="/vendor/gsap.min.js"></script>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
