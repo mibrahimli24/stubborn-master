@@ -20,18 +20,15 @@ venv/
 /web_storage/*
 !/web_storage/.gitkeep
 
-# Generated training matrices and reports
-/X_dataset.npy
-/Y_dataset.npy
-/training_families.json
-/training_sources.json
-/training_report.json
-
-# Local model backups
-/mastering_brain_*.pth
-
 # Build and editor files
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Corpus downloads
+/corpus/jamendo/
+/corpus/cache/
+
+# Commercial reference songs are private
+/references/
