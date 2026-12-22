@@ -40,10 +40,19 @@ _BY_TAG = {tag: genre for genre in GENRES for tag in genre.tags}
 
 def genre_for_tags(tags):
     """Label a multi-tag track, or None when the tags do not settle on one genre."""
-    matches = {_BY_TAG[tag] for tag in tags if tag in _BY_TAG}
-    if not matches:
-        return None
-    tier = min(genre.tier for genre in matches)
+    return primary_genre(genres_for_tags(tags))
+
+
+def genres_for_tags(tags):
+    """Every supported genre a track is tagged with, in output-layer order."""
+    found = {_BY_TAG[tag].id for tag in tags if tag in _BY_TAG}
+    return [genre for genre in GENRE_IDS if genre in found]
+
+
+def primary_genre(genre_ids):
+    """The one genre in the most specific tier, or None when several or none qualify."""
+    matches = [genre for genre in GENRES if genre.id in genre_ids]
+    tier = min((genre.tier for genre in matches), default=None)
     best = [genre.id for genre in matches if genre.tier == tier]
     return best[0] if len(best) == 1 else None
 

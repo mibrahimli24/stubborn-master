@@ -25,7 +25,7 @@ class Block(nn.Module):
 class GenreNet(nn.Module):
     """Input (batch, MELS, time), output (batch, 20) logits."""
 
-    def __init__(self, sizes=(48, 96, 192, 320), dropout=0.4):
+    def __init__(self, sizes=(48, 96, 192, 320), dropout=0.25):
         super().__init__()
         self.bands = nn.BatchNorm1d(MELS)
         self.stem = nn.Sequential(nn.Conv2d(1, sizes[0], 5, 2, 2, bias=False), nn.BatchNorm2d(sizes[0]), nn.ReLU(inplace=True))

@@ -12,6 +12,7 @@ from engine.genres import require_genre
 
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "corpus" / "manifest.jsonl"
+EXTRA = ROOT / "corpus" / "extra.jsonl"  # training only: never part of validation, test or genre standards
 REQUIRED_FIELDS = ("track_id", "artist_id", "title", "artist", "source", "source_url", "license", "genre", "path")
 log = logging.getLogger(__name__)
 
@@ -61,6 +62,21 @@ def apply_caps(tracks, per_artist, per_genre, seed):
         if artists[artist] < per_artist and genres[track["genre"]] < per_genre:
             artists[artist] += 1
             genres[track["genre"]] += 1
+            kept.append(track)
+    return kept
+
+
+def choose_extra(tracks, held_out_artists, used, per_artist, per_genre, seed):
+    """Unused tracks by artists outside validation and test, until each genre has per_genre more."""
+    shuffled = sorted(tracks, key=lambda t: t["track_id"])
+    random.Random(seed).shuffle(shuffled)
+    artists, genres, kept = Counter(), Counter(), []
+    for track in shuffled:
+        if track["track_id"] in used or track["artist_id"] in held_out_artists or artists[track["artist_id"]] >= per_artist:
+            continue
+        if any(genres[genre] < per_genre for genre in track["genres"]):
+            artists[track["artist_id"]] += 1
+            genres.update(track["genres"])
             kept.append(track)
     return kept
 

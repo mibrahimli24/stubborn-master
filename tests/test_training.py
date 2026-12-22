@@ -2,9 +2,25 @@
 import numpy as np
 import pytest
 
+from engine.genres import GENRE_IDS
+
 from training import build_profiles
 from training.prepare import pack, unpack
-from training.train import calibrate, scores, softmax
+from training.train import calibrate, genre_targets, sampling_weights, scores, softmax
+
+
+def test_targets_share_multi_genre_songs_and_favour_the_primary():
+    rows = genre_targets([{"genres": ["pop"]}, {"genres": ["pop", "rock", "metal"]}, {"genres": ["pop", "rock"]}])
+    pop, rock, metal = (GENRE_IDS.index(g) for g in ("pop", "rock", "metal"))
+    assert rows[0, pop] == 1
+    assert rows[1, [metal, pop, rock]] == pytest.approx([0.6, 0.2, 0.2])
+    assert rows[2, [pop, rock]] == pytest.approx([0.5, 0.5])  # same tier: no primary
+    assert rows.sum(axis=1) == pytest.approx([1, 1, 1])
+
+
+def test_scarce_genres_are_sampled_more_often_than_their_share():
+    weights = sampling_weights(np.repeat(np.eye(20, dtype=np.float32)[:2], [90, 10], axis=0))
+    assert weights.sum() == pytest.approx(1) and 0.10 < weights[90:].sum() < 0.50
 
 
 def logits(rows, size=20):
@@ -84,11 +100,11 @@ def test_interrupted_training_resumes_to_the_same_model(tmp_path, monkeypatch, c
     import torch
     from training import train
     rng = np.random.default_rng(0)
-    part = (rng.integers(0, 255, (4, 96, 1900), dtype=np.uint8), np.full(4, 1900), np.arange(4))
+    part = (rng.integers(0, 255, (4, 96, 1900), dtype=np.uint8), np.full(4, 1900), np.eye(20, dtype=np.float32)[:4])
     cuts = train.evaluation_windows(part)[:2, :1].expand(-1, train.EVAL_WINDOWS, -1, -1)
 
     def run(checkpoint):
-        return train.fit(part, cuts, part[2][:2], 2, 4, 0, "cpu", checkpoint, ["same run"])
+        return train.fit(part, cuts, np.arange(2), 2, 4, 0, "cpu", checkpoint, ["same run"])
     whole = run(tmp_path / "whole")
 
     predict, calls = train.predict_logits, []

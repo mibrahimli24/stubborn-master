@@ -19,8 +19,10 @@ from concurrent.futures import ThreadPoolExecutor
 import requests
 import soundfile as sf
 
-from engine.genres import GENRE_IDS, genre_for_tags
-from training.corpus import MANIFEST, ROOT, apply_caps, parse_licences, write_manifest
+from engine.genres import GENRE_IDS, genre_for_tags, genres_for_tags
+from training.corpus import (EXTRA, MANIFEST, ROOT, apply_caps, choose_extra, licence_allowed, parse_licences,
+                             read_manifest, write_manifest)
+from training.split import SPLIT_SEED, make_split
 
 METADATA = "https://raw.githubusercontent.com/MTG/mtg-jamendo-dataset/master"
 AUDIO = "https://huggingface.co/datasets/rkstgr/mtg-jamendo/resolve/main/data/{}.tar"
@@ -155,18 +157,48 @@ def fetch(track, location):
     return track
 
 
-def candidates(index):
+def candidates(index, ambiguous=False):
+    """Tracks with one clear genre or, when ambiguous is true, every track with a supported genre."""
     licences = parse_licences(cached_text("audio_licenses.txt", f"{METADATA}/audio_licenses.txt"))
     rows = csv.reader(io.StringIO(cached_text("genre.tsv", f"{METADATA}/data/autotagging_genre.tsv")),
                       delimiter="\t", quoting=csv.QUOTE_NONE)
     next(rows)
     for track, artist, _album, path, duration, *tags in rows:
         track_id = path.split("/")[-1].removesuffix(".mp3")
-        genre = genre_for_tags(tag.removeprefix("genre---") for tag in tags)
+        names = [tag.removeprefix("genre---") for tag in tags]
+        genre, genres = genre_for_tags(names), genres_for_tags(names)
+        if ambiguous and genres:
+            genre = genre or genres[0]
         if genre and track_id in index and float(duration) >= MIN_SECONDS:
-            yield {"track_id": track_id, "artist_id": artist, "source": "MTG-Jamendo", "genre": genre,
+            yield {"track_id": track_id, "artist_id": artist, "source": "MTG-Jamendo", "genre": genre, "genres": genres,
                    "path": f"corpus/jamendo/{genre}/{track_id}.opus", "duration": float(duration),
                    **licences.get(track_id, {"title": "", "artist": "", "source_url": "", "license": ""})}
+
+
+def fetch_all(chosen, index, workers):
+    kept = []
+    with ThreadPoolExecutor(workers) as pool:
+        for count, track in enumerate(pool.map(lambda t: fetch(t, index[t["track_id"]]), chosen), 1):
+            if track:
+                kept.append(track)
+            if count % 1000 == 0:
+                print(f"fetched {count}/{len(chosen)}", flush=True)
+    return kept
+
+
+def fetch_extra(index, args):
+    """Add training-only tracks and record every genre tag; the manifest's tracks and split do not change."""
+    found = {t["track_id"]: t for t in candidates(index, ambiguous=True)}
+    tracks = read_manifest()
+    write_manifest([{**t, "genres": found[t["track_id"]]["genres"]} for t in tracks])
+    split = make_split(tracks, SPLIT_SEED)
+    held_out = {found[i]["artist_id"] for part in ("validation", "test") for i in split[part]}
+    usable = [t for t in found.values() if licence_allowed(t["license"])]
+    chosen = choose_extra(usable, held_out, {t["track_id"] for t in tracks}, args.per_artist, args.per_genre, seed=0)
+    print(f"fetching {len(chosen)} extra training excerpts", flush=True)
+    kept = fetch_all(chosen, index, args.workers)
+    rejected = write_manifest(kept, EXTRA)
+    print(f"accepted {len(kept) - len(rejected)}, excluded {len(rejected)} -> {EXTRA}")
 
 
 def main():
@@ -174,17 +206,14 @@ def main():
     parser.add_argument("--per-genre", type=int, default=900)
     parser.add_argument("--per-artist", type=int, default=12)
     parser.add_argument("--workers", type=int, default=16)
+    parser.add_argument("--extra", action="store_true", help="add training-only tracks to corpus/extra.jsonl")
     args = parser.parse_args()
     index = load_index(2 * args.workers)  # header reads are tiny
+    if args.extra:
+        return fetch_extra(index, args)
     chosen = apply_caps(candidates(index), args.per_artist, args.per_genre, seed=0)
     print(f"fetching {len(chosen)} excerpts", flush=True)
-    kept = []
-    with ThreadPoolExecutor(args.workers) as pool:
-        for count, track in enumerate(pool.map(lambda t: fetch(t, index[t["track_id"]]), chosen), 1):
-            if track:
-                kept.append(track)
-            if count % 1000 == 0:
-                print(f"fetched {count}/{len(chosen)}", flush=True)
+    kept = fetch_all(chosen, index, args.workers)
     rejected = write_manifest(kept)
     accepted = Counter(t["genre"] for t in kept)
     accepted.subtract(Counter(t["genre"] for t in kept if t["track_id"] in {r[0] for r in rejected}))

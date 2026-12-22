@@ -7,7 +7,7 @@ import numpy as np
 
 from engine.audio import AudioError, load_audio
 from engine.features import log_mel
-from training.corpus import ROOT, read_manifest, write_manifest
+from training.corpus import EXTRA, MANIFEST, ROOT, read_manifest, write_manifest
 
 FEATURES = ROOT / "corpus" / "cache" / "features"
 FRAMES = 1900  # about 44 seconds
@@ -46,16 +46,22 @@ def main():
     parser.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 3))
     args = parser.parse_args()
     FEATURES.mkdir(parents=True, exist_ok=True)
-    tracks, usable = read_manifest(), []
     with ProcessPoolExecutor(args.workers) as pool:
-        for count, (track, error) in enumerate(zip(tracks, pool.map(prepare, tracks, chunksize=8)), 1):
-            if error:
-                print(f"skipped {track['track_id']}: {error}", flush=True)
-            else:
-                usable.append(track)
-            if count % 1000 == 0:
-                print(f"prepared {count}/{len(tracks)}", flush=True)
-    write_manifest(usable)
+        for manifest in (MANIFEST, EXTRA):
+            if manifest.exists():
+                prepare_all(manifest, pool)
+
+
+def prepare_all(manifest, pool):
+    tracks, usable = read_manifest(manifest), []
+    for count, (track, error) in enumerate(zip(tracks, pool.map(prepare, tracks, chunksize=8)), 1):
+        if error:
+            print(f"skipped {track['track_id']}: {error}", flush=True)
+        else:
+            usable.append(track)
+        if count % 1000 == 0:
+            print(f"prepared {count}/{len(tracks)}", flush=True)
+    write_manifest(usable, manifest)
     print(f"prepared {len(usable)}, removed {len(tracks) - len(usable)} from the manifest")
 
 

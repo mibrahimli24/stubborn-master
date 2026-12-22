@@ -14,17 +14,18 @@ from sklearn.preprocessing import StandardScaler
 from torch import nn
 
 from engine.features import MELS, WINDOW_FRAMES, normalise
-from engine.genres import GENRE_IDS
+from engine.genres import GENRE_IDS, primary_genre
 from engine.model import GenreNet
 from engine.predict import MODELS
-from training.corpus import MANIFEST, ROOT, read_manifest
+from training.corpus import EXTRA, MANIFEST, ROOT, read_manifest
 from training.prepare import FRAMES, load_mel, unpack
-from training.release import ReleaseRefused, release
+from training.release import MACRO_F1_BAR, TOP3_BAR, ReleaseRefused, release
 from training.split import SPLIT_SEED, check_split, make_split
 
 REPORTS = ROOT / "corpus" / "cache" / "runs"
 EVAL_WINDOWS = 6
 TARGET_PRECISION = 0.75
+PRIMARY_SHARE = 0.6  # of a multi-genre track's target; its other genres share the rest
 
 
 def load_part(ids, genre_of):
@@ -37,6 +38,24 @@ def load_part(ids, genre_of):
         mels[index] = np.pad(mel, ((0, 0), (0, FRAMES - mel.shape[1])), mode="wrap")
     labels = np.array([GENRE_IDS.index(genre_of[i]) for i in ids])
     return mels, lengths, labels
+
+
+def genre_targets(tracks):
+    """One row per track summing to 1, so a song tagged funk and soul is not taught that soul is wrong."""
+    targets = np.zeros((len(tracks), len(GENRE_IDS)), np.float32)
+    for row, track in zip(targets, tracks):
+        genres = track["genres"]
+        primary = primary_genre(genres)
+        for genre in genres:
+            row[GENRE_IDS.index(genre)] = 1 / len(genres) if primary is None or len(genres) == 1 else \
+                PRIMARY_SHARE if genre == primary else (1 - PRIMARY_SHARE) / (len(genres) - 1)
+    return targets
+
+
+def sampling_weights(targets):
+    """Between natural and fully balanced sampling, so scarce genres are seen often without being memorised."""
+    weights = targets @ (1 / np.maximum(targets.sum(axis=0), 1)) ** 0.7
+    return weights / weights.sum()
 
 
 def random_eq(batch):
@@ -56,13 +75,13 @@ def mask(batch):
     return batch
 
 
-def training_batch(mels, lengths, labels, chosen, rng, device):
+def training_batch(mels, lengths, targets, chosen, rng, device):
     starts = [rng.integers(0, max(lengths[i] - WINDOW_FRAMES, 0) + 1) for i in chosen]
     batch = np.stack([mels[i, :, s:s + WINDOW_FRAMES] for i, s in zip(chosen, starts)])
     batch = torch.from_numpy(batch).to(device).float() / 2.55 - 100
     batch = random_eq(batch)
     batch = mask(normalise(batch))
-    targets = nn.functional.one_hot(torch.from_numpy(labels[chosen]), len(GENRE_IDS)).float().to(device)
+    targets = torch.from_numpy(targets[chosen]).to(device)
     share, order = float(rng.beta(0.3, 0.3)), torch.randperm(len(batch), device=device)
     return batch * share + batch[order] * (1 - share), targets * share + targets[order] * (1 - share)
 
@@ -130,11 +149,9 @@ def fit(train, validation_cuts, validation_labels, epochs, batch_size, seed, dev
     model = GenreNet().to(device)
     average = torch.optim.swa_utils.AveragedModel(model, multi_avg_fn=torch.optim.swa_utils.get_ema_multi_avg_fn(0.998),
                                                   use_buffers=True)
-    mels, lengths, labels = train
-    # Between natural and fully balanced sampling, so scarce genres are seen often without being memorised.
-    weights = (1 / np.bincount(labels, minlength=len(GENRE_IDS))[labels]) ** 0.7
-    weights /= weights.sum()
-    steps = len(labels) * 2 // batch_size
+    mels, lengths, train_targets = train
+    weights = sampling_weights(train_targets)
+    steps = max(len(mels) // batch_size, 1)
     optimiser = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=0.03)
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimiser, 2e-3, total_steps=epochs * steps, pct_start=0.15)
     scaler, criterion = torch.amp.GradScaler(device, enabled=device == "cuda"), nn.CrossEntropyLoss(label_smoothing=0.05)
@@ -154,7 +171,7 @@ def fit(train, validation_cuts, validation_labels, epochs, batch_size, seed, dev
         model.train()
         started, total = time.time(), 0.0
         for _ in range(steps):
-            batch, targets = training_batch(mels, lengths, labels, rng.choice(len(labels), batch_size, p=weights), rng, device)
+            batch, targets = training_batch(mels, lengths, train_targets, rng.choice(len(mels), batch_size, p=weights), rng, device)
             with torch.autocast(device, enabled=device == "cuda"):
                 loss = criterion(model(batch), targets)
             optimiser.zero_grad(set_to_none=True)
@@ -181,33 +198,45 @@ def fit(train, validation_cuts, validation_labels, epochs, batch_size, seed, dev
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--epochs", type=int, default=30)
+    parser.add_argument("--epochs", type=int, default=45)
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
     device = "cuda" if torch.cuda.is_available() else "cpu"
     tracks = read_manifest()
     split = make_split(tracks, SPLIT_SEED)
+    extra = read_manifest(EXTRA) if EXTRA.exists() else []
+    split["train"] += [t["track_id"] for t in extra]
+    tracks += extra
     check_split(split, tracks)
     genre_of = {t["track_id"]: t["genre"] for t in tracks}
     train, validation, test = (load_part(split[p], genre_of) for p in ("train", "validation", "test"))
+    by_id = {t["track_id"]: t for t in tracks}
+    targets = genre_targets([by_id[i] for i in split["train"]])
     print(f"{device}: {len(train[2])} train, {len(validation[2])} validation, {len(test[2])} test tracks", flush=True)
     validation_cuts = evaluation_windows(validation)
     REPORTS.mkdir(parents=True, exist_ok=True)
-    manifest_hash = hashlib.sha256(MANIFEST.read_bytes()).hexdigest()
+    manifest_hash = hashlib.sha256(b"".join(p.read_bytes() for p in (MANIFEST, EXTRA) if p.exists())).hexdigest()
     checkpoint, run = REPORTS / f"seed{args.seed}.checkpoint", [manifest_hash, args.epochs, args.batch_size, args.seed]
-    state = fit(train, validation_cuts, validation[2], args.epochs, args.batch_size, args.seed, device,
+    state = fit((*train[:2], targets), validation_cuts, validation[2], args.epochs, args.batch_size, args.seed, device,
                 checkpoint, run)
     torch.save(state, REPORTS / f"seed{args.seed}.pt")
 
     model = GenreNet().to(device)
     model.load_state_dict(state)
-    temperature, threshold = calibrate(predict_logits(model, validation_cuts, device), validation[2])
+    validation_logits = predict_logits(model, validation_cuts, device)
+    temperature, threshold = calibrate(validation_logits, validation[2])
+    on_validation = scores(validation_logits, validation[2])
+    print("validation", json.dumps(on_validation), flush=True)
+    if on_validation["macro_f1"] < MACRO_F1_BAR or on_validation["top3_accuracy"] < TOP3_BAR:
+        # The test artists stay unseen until a model is good enough, so repeated attempts cannot tune to them.
+        raise SystemExit("Below the bar on validation. The test set was not used.")
     logits = predict_logits(model, evaluation_windows(test), device)
     predicted, confidence = logits.argmax(axis=1), softmax(logits, temperature).max(axis=1)
     accepted = confidence >= threshold
     per_genre = f1_score(test[2], predicted, average=None, labels=range(len(GENRE_IDS)))
     report = {
+        "validation": on_validation,
         "metrics": {**scores(logits, test[2]), "baseline_macro_f1": baseline_score(train, test)},
         "per_genre_f1": dict(zip(GENRE_IDS, map(float, per_genre))),
         "confusion_matrix": confusion_matrix(test[2], predicted, labels=range(len(GENRE_IDS))).tolist(),

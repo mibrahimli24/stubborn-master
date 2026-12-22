@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from engine.genres import GENRES, genre_for_tags, require_genre
+from engine.genres import GENRES, genre_for_tags, genres_for_tags, require_genre
 from training import corpus
 
 
@@ -94,3 +94,22 @@ def test_archive_index_is_saved_and_reused(tmp_path, monkeypatch):
     expected = {"train/0": ["train/0", 1, 2], "val/0": ["val/0", 1, 2]}
     assert fetch_corpus.load_index(2) == expected and fetch_corpus.load_index(2) == expected
     assert sorted(calls) == ["train/0", "val/0"]
+
+
+def test_every_supported_genre_tag_is_kept():
+    assert genres_for_tags(["rap", "electronic", "pop", "hiphop"]) == ["pop", "hip_hop"]
+    assert genres_for_tags(["electronic"]) == []
+
+
+def test_extra_tracks_never_come_from_held_out_artists_or_repeat():
+    tracks = [track(track_id=str(i), artist_id=a, genres=["rock"]) for i, a in enumerate(["held", "a", "a", "a", "b"])]
+    chosen = corpus.choose_extra(tracks, {"held"}, used={"4"}, per_artist=2, per_genre=10, seed=0)
+    assert len(chosen) == 2 and {t["artist_id"] for t in chosen} == {"a"}
+
+
+def test_extra_tracks_stop_at_the_genre_target_but_still_fill_other_genres():
+    tracks = [track(track_id=str(i), artist_id=str(i), genres=["rock"]) for i in range(5)]
+    tracks += [track(track_id="both", artist_id="z", genres=["rock", "metal"])]
+    chosen = corpus.choose_extra(tracks, set(), set(), per_artist=1, per_genre=3, seed=0)
+    assert "both" in {t["track_id"] for t in chosen}
+    assert 3 <= len(chosen) <= 4  # rock stops at 3; only the track that also carries metal may exceed it
