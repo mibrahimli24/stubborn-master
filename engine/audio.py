@@ -31,7 +31,9 @@ def check_audio(audio, rate):
         raise AudioError("The file contains invalid samples. Export it again and retry.")
     block = int(round(BLOCK_SECONDS * rate))
     count = len(audio) // block
-    power = np.square(audio[:count * block]).mean(axis=1).reshape(count, block).mean(axis=1) if count else np.zeros(0)
+    power = np.zeros(count)
+    for channel in audio[:count * block].T:
+        power += np.square(channel).reshape(count, block).mean(axis=1) / audio.shape[1]
     audible = int((power > 10 ** (SILENCE_DBFS / 10)).sum())
     if not audible:
         raise AudioError("The file is silent.")

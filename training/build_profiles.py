@@ -5,11 +5,11 @@ from concurrent.futures import ProcessPoolExecutor
 from engine.audio import AudioError, load_audio
 from engine.genres import GENRE_IDS
 from engine.measure import measure
-from engine.predict import MODELS
 from engine.profiles import MIN_TRACKS, ProfileShortfall, build_profile, save_profiles
 from training.corpus import ROOT, read_manifest
 from training.split import SPLIT_SEED, make_split
 
+MODELS = ROOT / "models"
 REFERENCES = ROOT / "references"
 MOST_TRACKS = 200  # per genre from the open corpus; enough for stable medians
 SUFFIXES = {".wav", ".flac", ".mp3", ".ogg", ".opus", ".aiff"}

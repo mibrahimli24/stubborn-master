@@ -5,6 +5,8 @@ from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 
+from engine.audio import AudioError, load_audio
+from engine.features import log_mel
 from training.corpus import ROOT, read_manifest, write_manifest
 
 FEATURES = ROOT / "corpus" / "cache" / "features"
@@ -21,12 +23,6 @@ def unpack(stored):
 
 
 def prepare(track):
-    import torch
-
-    from engine.audio import AudioError, load_audio
-    from engine.features import log_mel
-
-    torch.set_num_threads(1)
     output = FEATURES / f"{track['track_id']}.npy"
     if output.exists():
         return None

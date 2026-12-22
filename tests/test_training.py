@@ -60,3 +60,21 @@ def test_supplied_releases_replace_the_open_corpus_at_fifty(tmp_path, monkeypatc
         assert len(measured) == 50 and all("metal" in m for m in measured) and source.startswith("operator")
     else:
         assert measured == corpus[:200] and "Jamendo" in source
+
+
+@pytest.mark.parametrize("frames", [430, 1200, 1900])
+def test_evaluation_sees_exactly_what_serving_sees(frames):
+    from engine.features import windows
+    from engine.model import GenreNet
+    from training.prepare import FRAMES
+    from training.train import EVAL_WINDOWS, evaluation_windows, predict_logits
+    import torch
+    torch.manual_seed(0)
+    model = GenreNet().eval()
+    mel = np.random.default_rng(frames).integers(0, 255, (96, frames), dtype=np.uint8)
+    stored = np.pad(mel, ((0, 0), (0, FRAMES - frames)), mode="wrap")[None]
+    evaluated = predict_logits(model, evaluation_windows((stored, np.array([frames]), None)), "cpu")[0]
+    serving = windows(unpack(mel), EVAL_WINDOWS)
+    with torch.inference_mode():
+        served = model(torch.from_numpy(serving)).mean(dim=0).numpy()
+    np.testing.assert_allclose(evaluated, served, atol=1e-3)

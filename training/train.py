@@ -12,7 +12,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from torch import nn
 
-from engine.features import MELS, WINDOW_FRAMES, windows
+from engine.features import MELS, WINDOW_FRAMES, normalise
 from engine.genres import GENRE_IDS
 from engine.model import GenreNet
 from engine.predict import MODELS
@@ -60,21 +60,31 @@ def training_batch(mels, lengths, labels, chosen, rng, device):
     batch = np.stack([mels[i, :, s:s + WINDOW_FRAMES] for i, s in zip(chosen, starts)])
     batch = torch.from_numpy(batch).to(device).float() / 2.55 - 100
     batch = random_eq(batch)
-    batch = mask((batch - batch.mean(dim=(1, 2), keepdim=True)) / 20)
+    batch = mask(normalise(batch))
     targets = nn.functional.one_hot(torch.from_numpy(labels[chosen]), len(GENRE_IDS)).float().to(device)
     share, order = float(rng.beta(0.3, 0.3)), torch.randperm(len(batch), device=device)
     return batch * share + batch[order] * (1 - share), targets * share + targets[order] * (1 - share)
 
 
+def evaluation_windows(part):
+    """The evenly spaced windows used when serving, cut once and kept as bytes."""
+    mels, lengths, _ = part
+    cuts = []
+    for mel, length in zip(mels, lengths):
+        starts = np.linspace(0, max(length - WINDOW_FRAMES, 0), EVAL_WINDOWS).round().astype(int)
+        cuts.append(np.stack([mel[:, s:s + WINDOW_FRAMES] for s in starts]))
+    return torch.from_numpy(np.stack(cuts))
+
+
 @torch.inference_mode()
-def predict_logits(model, mels, lengths, device):
+def predict_logits(model, cuts, device):
     model.eval()
     results = []
-    for mel, length in zip(mels, lengths):
-        batch = torch.from_numpy(windows(unpack(mel[:, :length]), EVAL_WINDOWS)).to(device)
+    for group in cuts.split(32):
+        batch = normalise(group.to(device).flatten(0, 1).float() / 2.55 - 100)
         with torch.autocast(device, enabled=device == "cuda"):
-            results.append(model(batch).float().mean(dim=0).cpu().numpy())
-    return np.stack(results)
+            results.append(model(batch).float().view(len(group), EVAL_WINDOWS, -1).mean(dim=1).cpu())
+    return torch.cat(results).numpy()
 
 
 def softmax(logits, temperature=1.0):
@@ -109,12 +119,12 @@ def baseline_score(train, test):
         mels, lengths, _ = part
         rows = [unpack(m[:, :n]) for m, n in zip(mels, lengths)]
         return np.stack([np.concatenate([r.mean(axis=1) - r.mean(), r.std(axis=1)]) for r in rows])
-    model = make_pipeline(StandardScaler(), LogisticRegression(max_iter=600, C=0.1, class_weight="balanced"))
+    model = make_pipeline(StandardScaler(), LogisticRegression(max_iter=600, alpha=10, class_weight="balanced"))
     model.fit(summary(train), train[2])
     return float(f1_score(test[2], model.predict(summary(test)), average="macro"))
 
 
-def fit(train, validation, epochs, batch_size, seed, device):
+def fit(train, validation_cuts, validation_labels, epochs, batch_size, seed, device):
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
     model = GenreNet().to(device)
@@ -145,7 +155,7 @@ def fit(train, validation, epochs, batch_size, seed, device):
             schedule.step()
             average.update_parameters(model)
             total += loss.item()
-        result = scores(predict_logits(average.module, validation[0], validation[1], device), validation[2])
+        result = scores(predict_logits(average.module, validation_cuts, device), validation_labels)
         print(f"epoch {epoch + 1}/{epochs} loss {total / steps:.3f} validation macro-F1 {result['macro_f1']:.3f} "
               f"top-3 {result['top3_accuracy']:.3f} ({time.time() - started:.0f}s)", flush=True)
         if result["macro_f1"] > best:
@@ -167,14 +177,15 @@ def main():
     genre_of = {t["track_id"]: t["genre"] for t in tracks}
     train, validation, test = (load_part(split[p], genre_of) for p in ("train", "validation", "test"))
     print(f"{device}: {len(train[2])} train, {len(validation[2])} validation, {len(test[2])} test tracks", flush=True)
-    state = fit(train, validation, args.epochs, args.batch_size, args.seed, device)
+    validation_cuts = evaluation_windows(validation)
+    state = fit(train, validation_cuts, validation[2], args.epochs, args.batch_size, args.seed, device)
     REPORTS.mkdir(parents=True, exist_ok=True)
     torch.save(state, REPORTS / f"seed{args.seed}.pt")
 
     model = GenreNet().to(device)
     model.load_state_dict(state)
-    temperature, threshold = calibrate(predict_logits(model, *validation[:2], device), validation[2])
-    logits = predict_logits(model, *test[:2], device)
+    temperature, threshold = calibrate(predict_logits(model, validation_cuts, device), validation[2])
+    logits = predict_logits(model, evaluation_windows(test), device)
     predicted, confidence = logits.argmax(axis=1), softmax(logits, temperature).max(axis=1)
     accepted = confidence >= threshold
     per_genre = f1_score(test[2], predicted, average=None, labels=range(len(GENRE_IDS)))
