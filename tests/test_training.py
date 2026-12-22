@@ -78,3 +78,31 @@ def test_evaluation_sees_exactly_what_serving_sees(frames):
     with torch.inference_mode():
         served = model(torch.from_numpy(serving)).mean(dim=0).numpy()
     np.testing.assert_allclose(evaluated, served, atol=1e-3)
+
+
+def test_interrupted_training_resumes_to_the_same_model(tmp_path, monkeypatch, capsys):
+    import torch
+    from training import train
+    rng = np.random.default_rng(0)
+    part = (rng.integers(0, 255, (4, 96, 1900), dtype=np.uint8), np.full(4, 1900), np.arange(4))
+    cuts = train.evaluation_windows(part)[:2, :1].expand(-1, train.EVAL_WINDOWS, -1, -1)
+
+    def run(checkpoint):
+        return train.fit(part, cuts, part[2][:2], 2, 4, 0, "cpu", checkpoint, ["same run"])
+    whole = run(tmp_path / "whole")
+
+    predict, calls = train.predict_logits, []
+
+    def power_cut(*args):
+        calls.append(1)
+        if len(calls) == 2:
+            raise KeyboardInterrupt
+        return predict(*args)
+    monkeypatch.setattr(train, "predict_logits", power_cut)
+    with pytest.raises(KeyboardInterrupt):
+        run(tmp_path / "cut")
+    monkeypatch.setattr(train, "predict_logits", predict)
+    resumed = run(tmp_path / "cut")
+    assert "resuming after epoch 1" in capsys.readouterr().out
+    for name, value in whole.items():
+        torch.testing.assert_close(resumed[name], value, rtol=1e-3, atol=1e-4)

@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 import time
 
 import numpy as np
@@ -124,9 +125,8 @@ def baseline_score(train, test):
     return float(f1_score(test[2], model.predict(summary(test)), average="macro"))
 
 
-def fit(train, validation_cuts, validation_labels, epochs, batch_size, seed, device):
+def fit(train, validation_cuts, validation_labels, epochs, batch_size, seed, device, checkpoint, run):
     torch.manual_seed(seed)
-    rng = np.random.default_rng(seed)
     model = GenreNet().to(device)
     average = torch.optim.swa_utils.AveragedModel(model, multi_avg_fn=torch.optim.swa_utils.get_ema_multi_avg_fn(0.998),
                                                   use_buffers=True)
@@ -138,8 +138,19 @@ def fit(train, validation_cuts, validation_labels, epochs, batch_size, seed, dev
     optimiser = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=0.03)
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimiser, 2e-3, total_steps=epochs * steps, pct_start=0.15)
     scaler, criterion = torch.amp.GradScaler(device, enabled=device == "cuda"), nn.CrossEntropyLoss(label_smoothing=0.05)
-    best, best_state = -1.0, None
-    for epoch in range(epochs):
+    parts = {"model": model, "average": average, "optimiser": optimiser, "schedule": schedule, "scaler": scaler}
+    best, best_state, first = -1.0, None, 0
+    if checkpoint.exists():
+        saved = torch.load(checkpoint, map_location=device, weights_only=True)
+        if saved["run"] == run:
+            for name, part in parts.items():
+                part.load_state_dict(saved[name])
+            best, best_state, first = saved["best"], saved["best_state"], saved["epoch"]
+            print(f"resuming after epoch {first}", flush=True)
+    for epoch in range(first, epochs):
+        # Seeding per epoch makes a resumed run draw the same batches as an uninterrupted one.
+        torch.manual_seed(seed * 1000 + epoch)
+        rng = np.random.default_rng([seed, epoch])
         model.train()
         started, total = time.time(), 0.0
         for _ in range(steps):
@@ -161,6 +172,10 @@ def fit(train, validation_cuts, validation_labels, epochs, batch_size, seed, dev
         if result["macro_f1"] > best:
             best = result["macro_f1"]
             best_state = {k: v.detach().cpu().clone() for k, v in average.module.state_dict().items()}
+        temporary = checkpoint.with_suffix(".tmp")
+        torch.save({**{name: part.state_dict() for name, part in parts.items()}, "run": run, "best": best,
+                    "best_state": best_state, "epoch": epoch + 1}, temporary)
+        os.replace(temporary, checkpoint)
     return best_state
 
 
@@ -178,8 +193,11 @@ def main():
     train, validation, test = (load_part(split[p], genre_of) for p in ("train", "validation", "test"))
     print(f"{device}: {len(train[2])} train, {len(validation[2])} validation, {len(test[2])} test tracks", flush=True)
     validation_cuts = evaluation_windows(validation)
-    state = fit(train, validation_cuts, validation[2], args.epochs, args.batch_size, args.seed, device)
     REPORTS.mkdir(parents=True, exist_ok=True)
+    manifest_hash = hashlib.sha256(MANIFEST.read_bytes()).hexdigest()
+    checkpoint, run = REPORTS / f"seed{args.seed}.checkpoint", [manifest_hash, args.epochs, args.batch_size, args.seed]
+    state = fit(train, validation_cuts, validation[2], args.epochs, args.batch_size, args.seed, device,
+                checkpoint, run)
     torch.save(state, REPORTS / f"seed{args.seed}.pt")
 
     model = GenreNet().to(device)
@@ -196,7 +214,7 @@ def main():
         "confident": {"share": float(accepted.mean()),
                       "accuracy": float((predicted == test[2])[accepted].mean()) if accepted.any() else None},
         "temperature": temperature, "threshold": threshold,
-        "data": {"manifest_sha256": hashlib.sha256(MANIFEST.read_bytes()).hexdigest(), "split_seed": SPLIT_SEED,
+        "data": {"manifest_sha256": manifest_hash, "split_seed": SPLIT_SEED,
                  "tracks": {part: len(ids) for part, ids in split.items()}},
         "training": {"seed": args.seed, "epochs": args.epochs, "initialisation": "random"},
     }
