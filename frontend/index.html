@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#3a5563">
-<meta name="description" content="Identify a song's genre and master it to that genre's measured standard.">
+<meta name="description" content="Get genre suggestions for a song and master it to that genre's measured standard.">
 <title>Stubborn Master</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%233a5563'/><path d='M4 20Q10 8 16 16T28 12' fill='none' stroke='%23f2efe2' stroke-width='3.5' stroke-linecap='round'/></svg>">
 <link rel="preload" href="/vendor/archivo.woff2" as="font" type="font/woff2" crossorigin>
@@ -48,6 +48,7 @@
 
     <fieldset class="genres">
       <legend id="genre-legend">Compare genres</legend>
+      <p id="genre-help" hidden></p>
       <div id="genres"></div>
     </fieldset>
 
@@ -93,7 +94,8 @@
 <section class="more" aria-label="Other tools">
   <form id="batch">
     <h2>Master a batch</h2>
-    <p>Up to 10 songs. Each is matched to its own genre; unclear ones are listed so you can master them above.</p>
+    <p>Up to 10 songs of the same genre.</p>
+    <label class="file"><span>Genre</span><select name="genre" id="batch-genre" required><option value="">Choose a genre</option></select></label>
     <label class="file"><span>Songs</span><input type="file" name="files" multiple required accept=".wav,.flac,.mp3,.ogg,.opus,.aiff,.aif"></label>
     <button type="submit">Master batch</button>
     <div class="outcome" role="status"></div>
@@ -112,7 +114,7 @@
   </section>
 </section>
 </main>
-<footer>For non-commercial use. Genre ranges come from Creative Commons music in the MTG-Jamendo dataset unless replaced with your own references.</footer>
+<footer>For non-commercial use. Genre ranges come from Creative Commons music in the MTG-Jamendo dataset unless replaced with your own references. Genre suggestions use <a href="https://github.com/palonso/MAEST">MAEST</a> by the Music Technology Group, Universitat Pompeu Fabra (CC&nbsp;BY-NC-SA&nbsp;4.0).</footer>
 <dialog id="confirm" aria-labelledby="confirm-title">
   <h2 id="confirm-title">This song may already be mastered</h2>
   <p id="confirm-text"></p>

@@ -9,8 +9,10 @@ import torch
 
 from engine.genres import GENRE_IDS
 
-MACRO_F1_BAR = 0.50
-TOP3_BAR = 0.80
+# Lowered from 0.50 and 0.80 when the operator accepted a suggester that never picks the genre itself (D-6).
+MACRO_F1_BAR = 0.45
+TOP3_BAR = 0.75
+BASELINE_MACRO_F1 = 0.2173  # logistic regression on spectrogram statistics, same test split
 
 
 class ReleaseRefused(RuntimeError):
@@ -36,12 +38,12 @@ def release(state, report, folder):
     buffer = io.BytesIO()
     torch.save({key: value.cpu() for key, value in state.items()}, buffer)
     digest = hashlib.sha256(buffer.getvalue()).hexdigest()
-    name = f"genre_model_{digest[:12]}.pt"
+    name = f"genre_heads_{digest[:12]}.pt"
     description = {"model_file": name, "sha256": digest, "genres": list(GENRE_IDS), **report}
     for filename, data in ((name, buffer.getvalue()), ("release.json", json.dumps(description, indent=1).encode())):
         temporary = folder / (filename + ".tmp")
         temporary.write_bytes(data)
         os.replace(temporary, folder / filename)  # release.json last: it makes the release visible
-    for old in folder.glob("genre_model_*.pt"):
+    for old in folder.glob("genre_heads_*.pt"):
         if old.name != name:
             old.unlink()

@@ -30,5 +30,8 @@ Thumbs.db
 /corpus/jamendo/
 /corpus/cache/
 
+# Pretrained model, downloaded with python -m engine.maest
+/models/maest/
+
 # Commercial reference songs are private
 /references/

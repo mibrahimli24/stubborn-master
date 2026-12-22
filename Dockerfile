@@ -13,6 +13,7 @@ COPY backend ./backend
 COPY engine ./engine
 COPY frontend ./frontend
 COPY models ./models
+RUN python -m engine.maest
 RUN mkdir -p web_storage && chown -R appuser:appuser web_storage
 
 USER appuser

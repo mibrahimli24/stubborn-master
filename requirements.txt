@@ -7,3 +7,4 @@ soundfile==0.14.0
 pyloudnorm==0.2.0
 pedalboard==0.9.26
 torch==2.14.1
+transformers==5.27.1

@@ -40,12 +40,12 @@ def profiles():
 
 
 class Opinion:
-    """Stands in for the trained network."""
-    confident = True
+    """Stands in for the trained model."""
+    metrics = {"top3_accuracy": 0.75}
 
-    def predict(self, audio, rate):
-        top = [{"genre": "rock", "confidence": 0.6}, {"genre": "metal", "confidence": 0.3}, {"genre": "punk", "confidence": 0.05}]
-        return {"genre": "rock", "confident": self.confident, "top": top, "probabilities": {}}
+    def suggest(self, audio, rate):
+        return [{"genre": "rock", "confidence": 0.99}, {"genre": "metal", "confidence": 0.006},
+                {"genre": "punk", "confidence": 0.003}, {"genre": "pop", "confidence": 0.001}]
 
 
 @pytest.fixture
@@ -57,7 +57,7 @@ def opinion():
 def client(tmp_path, monkeypatch, opinion, profiles):
     monkeypatch.setattr(server, "STORAGE", tmp_path)
     monkeypatch.setattr(database, "DB_PATH", tmp_path / "test.db")
-    monkeypatch.setattr(server, "released_predictor", lambda: opinion)
+    monkeypatch.setattr(server, "released_suggester", lambda: opinion)
     monkeypatch.setattr(server, "released_profiles", lambda: profiles)
     with TestClient(server.app) as test_client:
         yield test_client
@@ -71,9 +71,9 @@ def analyze(client, file):
 
 def test_upload_to_download(client, mix, profiles):
     song_info = analyze(client, mix)
-    assert song_info["detected"]["genre"] == "rock" and len(song_info["detected"]["top"]) == 3
+    assert [s["genre"] for s in song_info["suggestions"]] == ["rock", "metal", "punk"]
     assert song_info["before"]["loudness"] == pytest.approx(-24.0, abs=0.1)
-    response = client.post("/api/master", json={"track_id": song_info["track_id"]})
+    response = client.post("/api/master", json={"track_id": song_info["track_id"], "genre": "rock"})
     assert response.status_code == 200, response.text
     result = response.json()
     assert result["detected_genre"] == result["selected_genre"] == "rock"
@@ -99,8 +99,7 @@ def test_override_is_used_and_recorded(client, mix, profiles):
     assert result["target_loudness"] == profiles["metal"]["loudness"]["median"] != profiles["rock"]["loudness"]["median"]
 
 
-def test_low_confidence_asks_instead_of_mastering(client, mix, opinion, tmp_path):
-    opinion.confident = False
+def test_even_a_sure_suggestion_waits_for_a_person_to_choose(client, mix):
     track = analyze(client, mix)["track_id"]
     response = client.post("/api/master", json={"track_id": track})
     assert response.status_code == 409
@@ -117,24 +116,34 @@ def test_unsupported_genre_lists_the_supported_ones(client, mix):
     assert all(genre in response.json()["detail"]["message"] for genre in GENRE_IDS)
 
 
+def test_batch_without_a_genre_masters_nothing(client, mix, tmp_path):
+    response = client.post("/api/master-batch", files=[("files", mix)])
+    assert response.status_code == 409 and response.json()["detail"]["code"] == "choose_genre"
+    assert not (tmp_path / "tracks").exists()
+
+
+def test_accuracy_is_reported(client):
+    assert client.get("/health").json()["accuracy"]["top3_accuracy"] == 0.75
+
+
 def test_already_mastered_needs_confirmation(client):
     track = analyze(client, wav(song(lufs=-10.0, seconds=11, drive=2.0)))["track_id"]
-    response = client.post("/api/master", json={"track_id": track})
+    response = client.post("/api/master", json={"track_id": track, "genre": "rock"})
     assert response.status_code == 409 and response.json()["detail"]["code"] == "already_mastered"
     assert client.get(f"/api/tracks/{track}/master").status_code == 404
-    assert client.post("/api/master", json={"track_id": track, "confirm_mastered": True}).status_code == 200
+    assert client.post("/api/master", json={"track_id": track, "genre": "rock", "confirm_mastered": True}).status_code == 200
 
 
 def test_streaming_option_and_invalid_option(client, mix):
     track = analyze(client, mix)["track_id"]
-    assert client.post("/api/master", json={"track_id": track, "loudness": "streaming"}).json()["target_loudness"] == -14.0
-    assert client.post("/api/master", json={"track_id": track, "loudness": "max"}).status_code == 422
+    assert client.post("/api/master", json={"track_id": track, "genre": "rock", "loudness": "streaming"}).json()["target_loudness"] == -14.0
+    assert client.post("/api/master", json={"track_id": track, "genre": "rock", "loudness": "max"}).status_code == 422
 
 
 def test_no_model_means_unavailable_and_no_files(client, mix, monkeypatch, tmp_path):
     def missing():
         raise ModelUnavailable("No genre model has been released yet.")
-    monkeypatch.setattr(server, "released_predictor", missing)
+    monkeypatch.setattr(server, "released_suggester", missing)
     for path, files in (("/api/analyze", {"file": mix}), ("/api/master-batch", [("files", mix)])):
         response = client.post(path, files=files)
         assert response.status_code == 503 and response.json()["detail"]["code"] == "model_unavailable"
@@ -177,10 +186,11 @@ def test_same_filename_does_not_collide(client, mix):
 
 def test_batch_masters_good_songs_and_reports_the_rest(client, mix):
     loud = wav(song(lufs=-9.0, seconds=11, drive=2.0), "loud.wav")
-    response = client.post("/api/master-batch", files=[("files", mix), ("files", loud), ("files", ("bad.wav", b"x", "audio/wav")), ("files", mix)])
+    response = client.post("/api/master-batch?genre=metal", files=[("files", mix), ("files", loud), ("files", ("bad.wav", b"x", "audio/wav")), ("files", mix)])
     assert response.status_code == 200, response.text
     body = response.json()
     assert [r["status"] for r in body["results"]] == ["mastered", "already_mastered", "invalid", "mastered"]
+    assert body["results"][0]["selected_genre"] == "metal"
     names = ZipFile(io.BytesIO(client.get(body["download_url"]).content)).namelist()
     assert names == ["my song - master.wav", "my song - master (2).wav"]
 
@@ -189,7 +199,7 @@ def test_batch_masters_good_songs_and_reports_the_rest(client, mix):
 def test_batch_size_boundary(client, monkeypatch, count, status):
     def stop():
         raise ModelUnavailable("stop")
-    monkeypatch.setattr(server, "released_predictor", stop)  # 10 passes the size check and reaches the model
+    monkeypatch.setattr(server, "released_suggester", stop)  # 10 passes the size check and reaches the model
     assert client.post("/api/master-batch", files=[("files", ("a.wav", b"x", "audio/wav"))] * count).status_code == status
 
 
@@ -202,7 +212,7 @@ def test_reference_matching(client, mix):
 
 
 def test_exports(client, mix):
-    result = client.post("/api/master", json={"track_id": analyze(client, mix)["track_id"]}).json()
+    result = client.post("/api/master", json={"track_id": analyze(client, mix)["track_id"], "genre": "rock"}).json()
     master, _ = sf.read(io.BytesIO(client.get(result["master_url"]).content))
     for name, container, subtype in (("wav24", "WAV", "PCM_24"), ("wav16", "WAV", "PCM_16"), ("flac", "FLAC", "PCM_24")):
         content = io.BytesIO(client.get(f"{result['master_url']}?format={name}").content)

@@ -58,22 +58,33 @@ All passes below: branch `feature/genre-mastering-engine` (pushed 2026-12-22 at 
 
 ## Pass: 2026-12-22 — US-4 Train and evaluate reproducibly
 
-**Status: in progress.** The code is finished and tested, but the real model has not been trained, so there is no released model and no genre standards yet.
+**Status: done, with a changed design.** Macro-F1 / top-3 accuracy; validation unless marked:
+
+| Attempt | Macro-F1 | Top-3 | Outcome |
+|---|---|---|---|
+| From scratch, 10,524 songs | 0.384 (test 0.383) | 0.687 (test 0.680) | Refused (bar 0.50 / 0.80) |
+| From scratch, 19,849 songs, all genre tags | 0.386 | 0.707 | Refused; test set not used |
+| Classifiers on MAEST features | 0.467 | 0.768 | Operator accepted it as a suggester; bar changed to 0.45 / 0.75 |
+| Same model, test set (used once) | **0.469** | **0.755** | Released |
+
+Test top-1 accuracy is 0.490. Weakest genres (F1): country 0.20, pop 0.23, indie 0.25, rock and R&B 0.28. Strongest: classical 0.77, hip-hop 0.68, house 0.66, metal 0.65.
 
 | Scenario | Status | Test(s) |
 |---|---|---|
-| Model meets the release bar | ⏳ Waiting for training | Arithmetic: `test_training.py`; bar: `test_model.py::test_release_bar` |
+| Model meets the release bar | ✅ Pass | `test_model.py::test_release_bar`, `test_training.py`; `models/release.json` |
 | Model misses the release bar | ✅ Pass | `test_refused_release_keeps_the_previous_one` |
 | Artist appears in more than one split | ✅ Pass | `test_shared_artist_refuses_training` |
+
+Observed on the operator's songs: masters reach target loudness with less peak-to-loudness than the genre's range (for example 8.5 LU against 11.1 to 13.8 for hip-hop). The reference songs often peak above 0 dBTP, while D-9 holds masters to -2 dBTP. A metal song stopped at -9.9 LUFS instead of -8.6 because of the 8 dB peak-reduction limit.
 
 ## Pass: 2026-12-22 — US-2 and US-3 Identify and correct the genre
 
 | Scenario | Status | Test(s) |
 |---|---|---|
-| Supported song | ✅ Pass | `test_model.py::test_prediction_contract` |
+| Supported song | ✅ Pass | `test_model.py::test_suggestions_cover_every_genre_in_order` |
 | Unusable audio | ✅ Pass | `test_ten_seconds_of_audible_audio_is_the_minimum`, `test_silence_and_non_audio_are_rejected` |
 | User overrides the genre | ✅ Pass | `test_api.py::test_override_is_used_and_recorded` |
-| Low confidence stops automatic mastering | ✅ Pass | `test_low_confidence_asks_instead_of_mastering`, `test_confidence_threshold_is_inclusive` |
+| Mastering waits for a chosen genre | ✅ Pass | `test_even_a_sure_suggestion_waits_for_a_person_to_choose`, `test_batch_without_a_genre_masters_nothing` |
 | Unsupported genre is chosen | ✅ Pass | `test_unsupported_genre_lists_the_supported_ones` |
 
 ## Pass: 2026-12-22 — US-1 Retire the current model

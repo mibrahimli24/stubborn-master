@@ -18,13 +18,13 @@ The operator delegated design choices ("i give all the authority to you"). These
 
 | ID | Decision | Why |
 |---|---|---|
-| D-1 | "From scratch" means trained from randomly initialised weights, with no pretrained audio model. | Literal reading. Cost: lower accuracy than fine-tuning a pretrained model. |
+| D-1 | **Changed 2026-12-22 by the operator.** Genre classifiers are trained in this project on features from MAEST, a pretrained music model. Originally: random weights only. | Two models trained from scratch missed the release bar (validation macro-F1 0.384 and 0.386). |
 | D-2 | The system has two parts: a trained genre classifier, and a mastering stage that fits audio to a measured profile of that genre with signal processing. | No paired unmastered/mastered songs exist in the repo, so a network that learns mastering directly has nothing to learn from. The old model trained against hand-written curves for this reason. |
 | D-3 | The 20 genres are those in the table below. | No authoritative "top 20" list was found. This list combines widely consumed genres with those that have enough open training data. |
 | D-4 | One primary genre per song, plus the top three with confidences. | Mastering needs one target; real songs often straddle genres. |
 | D-5 | Evaluation keeps every artist in only one of train, validation or test. | Otherwise the score partly measures artist recognition. |
-| D-6 | Release bar on the held-out test set: macro-F1 at least 0.50, top-3 accuracy at least 0.80, and macro-F1 above a simple baseline on the same split. | Provisional targets, not predictions. Random guessing on 20 balanced genres gives 5% top-1. |
-| D-7 | Confidence is "low" below a threshold chosen on the validation set. | A fixed number chosen now would be arbitrary. |
+| D-6 | **Changed 2026-12-22 by the operator.** Release bar on the held-out test set: macro-F1 at least 0.45, top-3 accuracy at least 0.75, and macro-F1 above a simple baseline on the same split. Originally 0.50 and 0.80. | MAEST reached 0.468 and 0.776 on validation. The operator accepted a score just below the original bar on condition that the model only suggests (D-7). The exact lower numbers were chosen by the implementer before the test set was used. |
+| D-7 | **Changed 2026-12-22 by the operator.** The model never chooses the genre. It suggests three, and a person always chooses before mastering. A batch is mastered to one chosen genre. | A wrong suggestion cannot produce the wrong master. Replaces the confidence threshold. |
 | D-8 | Default loudness is the genre profile's. A "streaming" option targets -14 LUFS. | Genre norms and platform playback levels are different goals. |
 | D-9 | True-peak ceiling is -1 dBTP, or -2 dBTP when the master is louder than -14 LUFS. | [Spotify's published guidance](https://support.spotify.com/us/artists/article/loudness-normalization/). |
 | D-10 | Tolerances: loudness within 0.5 LU of target; no EQ band moves more than 6 dB. | Keeps mastering corrective; the 6 dB limit matches the existing reference matcher. |
@@ -87,7 +87,7 @@ So that a wrong guess does not ruin my master
 
 ### US-4: Train and evaluate reproducibly
 As the operator
-I want training from scratch with an honest held-out evaluation
+I want repeatable training with an honest held-out evaluation
 So that I know how well the model works before releasing it
 
 ### US-5: Control training data
@@ -167,9 +167,9 @@ Feature: US-3 Correct the genre
     Then the song is mastered to the "Metal" profile
     And the result records both the detected and the selected genre
 
-  Scenario: Low confidence stops automatic mastering
-    Given the primary genre's confidence is below the low-confidence threshold
-    When the user requests automatic mastering
+  Scenario: Mastering waits for a chosen genre
+    Given an analysed song, however confident the suggestion is
+    When mastering is requested without a genre
     Then no master is created
     And the user is asked to choose a genre, with the top three listed first
 
@@ -182,7 +182,7 @@ Feature: US-3 Correct the genre
 Feature: US-4 Train and evaluate reproducibly
 
   Scenario: Model meets the release bar
-    Given a model trained from randomly initialised weights
+    Given genre classifiers trained on MAEST features
     When it is evaluated on the held-out test set
     Then macro-F1, top-1 accuracy, top-3 accuracy, per-genre scores and a confusion matrix are reported
     And the report records the data version, split and random seed

@@ -12,6 +12,7 @@
 - **Decisions / Scope Covered**:
   - Entities: Genre, CorpusTrack, Split, GenrePrediction, GenreProfile, Master, Release
   - Decisions: training data source, classifier, mastering, frontend
+  - Change on 2026-12-22: pretrained MAEST model instead of from scratch, and a lower release bar on condition that a person always confirms the genre (D-1, D-6, D-7). Approved by the operator in chat ("yes, install MAEST as the suggester")
 - **Open Questions Resolved This Session**:
   - None. AQ-1 is open and blocks nothing.
 - **Approved By**: Repository owner, in advance and before seeing this document ("no need to ask me anything, then after doing that, do solution architect and senior developer implementation")

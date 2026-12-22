@@ -20,7 +20,7 @@ export class ToneChart {
     Object.assign(this, { root, legend, table, names: {}, shown: {}, data: {} });
     this.svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", tabindex: 0, "aria-label": "Tonal balance chart" });
     root.append(this.svg);
-    this.min = -36; this.max = 24;
+    this.min = -42; this.max = 24;
     for (let level = this.min; level <= this.max; level += 12) {
       el("line", { x1: L, x2: W - R, y1: this.y(level), y2: this.y(level), class: level ? "grid" : "zero" }, this.svg);
       el("text", { x: L - 8, y: this.y(level) + 4, "text-anchor": "end" }, this.svg).textContent = db(level).replace(".0", "");

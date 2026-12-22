@@ -22,7 +22,7 @@ from engine.audio import AudioError, load_audio
 from engine.genres import GENRES, require_genre
 from engine.mastering import AlreadyMastered, master
 from engine.measure import measure
-from engine.predict import MODELS, ModelUnavailable, released_predictor
+from engine.predict import MODELS, ModelUnavailable, released_suggester
 from engine.profiles import load_profiles, profile_from_reference
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -115,10 +115,9 @@ def add_track(upload, classify=True):
                 audio, rate = load_audio(source)
             except AudioError as error:
                 raise Refusal(400, "unusable_audio", str(error)) from error
-            track = {"track_id": track_id, "filename": display_name(upload), "before": measure(audio, rate), "detected": None}
+            track = {"track_id": track_id, "filename": display_name(upload), "before": measure(audio, rate), "suggestions": []}
             if classify:
-                prediction = released_predictor().predict(audio, rate)
-                track["detected"] = {key: prediction[key] for key in ("genre", "confident", "top")}
+                track["suggestions"] = released_suggester().suggest(audio, rate)[:3]
             write_wav(folder / "original.wav", audio, rate)
         source.unlink()
         (folder / "track.json").write_text(json.dumps(track), encoding="utf-8")
@@ -128,17 +127,14 @@ def add_track(upload, classify=True):
     return {**track, "original_url": f"/api/tracks/{track_id}/original"}
 
 
-def choose_genre(track, requested):
-    if requested != "auto":
-        try:
-            return require_genre(requested)
-        except ValueError as error:
-            raise Refusal(400, "unsupported_genre", str(error)) from error
-    detected = track["detected"]
-    if not detected or not detected["confident"]:
-        raise Refusal(409, "choose_genre", "The genre is not clear enough to master automatically. Choose one.",
-                      top=detected["top"] if detected else [])
-    return detected["genre"]
+def chosen_genre(requested, suggestions=()):
+    """The model only suggests. A person always chooses the genre that decides the master."""
+    if requested is None:
+        raise Refusal(409, "choose_genre", "Choose a genre before mastering.", top=list(suggestions))
+    try:
+        return require_genre(requested)
+    except ValueError as error:
+        raise Refusal(400, "unsupported_genre", str(error)) from error
 
 
 def master_track(track, profile, genre, loudness, confirmed):
@@ -152,7 +148,7 @@ def master_track(track, profile, genre, loudness, confirmed):
         for old in folder.glob("master*"):
             old.unlink()
         write_wav(folder / "master.wav", output, rate)
-    detected = track["detected"]["genre"] if track["detected"] else None
+    detected = track["suggestions"][0]["genre"] if track["suggestions"] else None
     database.add_master(track["track_id"], track["filename"], detected, genre,
                         report["before"]["loudness"], report["after"]["loudness"])
     base = f"/api/tracks/{track['track_id']}"
@@ -173,11 +169,10 @@ def genre_profile(genre):
 @app.get("/health")
 def health():
     try:
-        released_predictor()
-        available = True
+        metrics = released_suggester().metrics
     except ModelUnavailable:
-        available = False
-    return {"status": "ok", "version": app.version, "model_available": available}
+        metrics = None
+    return {"status": "ok", "version": app.version, "model_available": metrics is not None, "accuracy": metrics}
 
 
 @app.get("/api/genres")
@@ -188,41 +183,42 @@ def genres():
 
 @app.post("/api/analyze")
 def analyze(file: UploadFile = File(...)):
-    released_predictor()  # refuse before storing anything when there is no model
+    released_suggester()  # refuse before storing anything when there is no model
     return add_track(file)
 
 
 class MasterRequest(BaseModel):
     track_id: uuid.UUID
-    genre: str = "auto"
+    genre: str | None = None
     loudness: Literal["genre", "streaming"] = "genre"
     confirm_mastered: bool = False
 
 
 @app.post("/api/master")
 def master_song(request: MasterRequest):
-    released_predictor()
+    released_suggester()
     track = read_track(request.track_id)
-    genre = choose_genre(track, request.genre)
+    genre = chosen_genre(request.genre, track["suggestions"])
     return master_track(track, genre_profile(genre), genre, request.loudness, request.confirm_mastered)
 
 
 @app.post("/api/master-batch")
-def master_batch(files: list[UploadFile] = File(...), genre: str = Query("auto"),
+def master_batch(files: list[UploadFile] = File(...), genre: str | None = Query(None),
                  loudness: Literal["genre", "streaming"] = Query("genre")):
     if len(files) > MAX_BATCH:
         raise Refusal(400, "too_many", f"Upload at most {MAX_BATCH} songs at once.")
-    released_predictor()
+    released_suggester()
+    genre = chosen_genre(genre)
+    profile = genre_profile(genre)
     results = []
     for file in files:
         try:
-            track = add_track(file)
-            chosen = choose_genre(track, genre)
-            results.append({"status": "mastered", **master_track(track, genre_profile(chosen), chosen, loudness, False)})
+            track = add_track(file, classify=False)
+            results.append({"status": "mastered", **master_track(track, profile, genre, loudness, False)})
         except Refusal as refusal:
             code = refusal.detail["code"]
             results.append({**refusal.detail, "filename": display_name(file),
-                            "status": code if code in ("choose_genre", "already_mastered") else "invalid"})
+                            "status": code if code == "already_mastered" else "invalid"})
     done = [result for result in results if result["status"] == "mastered"]
     batch_id = str(uuid.uuid4())
     if done:

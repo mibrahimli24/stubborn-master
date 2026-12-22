@@ -61,15 +61,13 @@ async function upload(file) {
   try {
     const form = new FormData(); form.append("file", file);
     const song = state.song = await api("/api/analyze", { method: "POST", body: form });
-    const { genre, confident, top } = song.detected;
-    renderGenres(top);
-    $("genre-legend").textContent = "Genre";
+    renderGenres(song.suggestions);
+    $("genre-legend").textContent = "Choose the genre"; $("genre-help").hidden = false;
     chart.setSong(song.before.tonal, null);
-    if (confident) { pickGenre(genre); say(`This sounds like ${nameOf(genre)}. Pick another genre if that is wrong.`); }
-    else {
-      chart.setGenre(nameOf(genre), state.genres.find(g => g.id === genre)?.profile);
-      say("The genre is not clear. Choose one to continue; the closest three are first.");
-    }
+    const closest = song.suggestions[0].genre;
+    chart.setGenre(nameOf(closest), state.genres.find(g => g.id === closest)?.profile);
+    $("genre-lufs").textContent = "";
+    say(`The closest matches are ${new Intl.ListFormat("en").format(song.suggestions.map(s => nameOf(s.genre)))}. Choose one of them or any other genre.`);
     $("drop-hint").textContent = "Choose or drop another song to replace it.";
     $("finish").hidden = false;
   } catch (error) { say(error.message, true); $("drop-title").textContent = "Choose a song"; }
@@ -177,12 +175,12 @@ function toolForm(id, path, working, done) {
   const form = $(id), button = form.querySelector("button"), outcome = form.querySelector(".outcome");
   form.addEventListener("submit", async e => {
     e.preventDefault(); button.disabled = true; outcome.textContent = working;
-    try { done(await api(path, { method: "POST", body: new FormData(form) }), outcome); }
+    try { done(await api(typeof path === "function" ? path(form) : path, { method: "POST", body: new FormData(form) }), outcome); }
     catch (error) { outcome.textContent = error.message; }
     finally { button.disabled = false; }
   });
 }
-toolForm("batch", "/api/master-batch", "Mastering your songs one at a time. This can take several minutes…", (body, outcome) => {
+toolForm("batch", form => `/api/master-batch?genre=${encodeURIComponent(form.elements.genre.value)}`, "Mastering your songs one at a time. This can take several minutes…", (body, outcome) => {
   const list = make("ul", {}, ...body.results.map(r => make("li", {}, make("b", {}, r.filename), r.status === "mastered"
     ? ` mastered as ${nameOf(r.selected_genre)}, ${number(r.loudness_reached)} LUFS` : ` not mastered. ${r.message}`)));
   outcome.replaceChildren(...(body.download_url ? [make("a", { href: body.download_url, download: "" }, "Download all masters")] : []), list);
@@ -207,8 +205,10 @@ async function start() {
   try {
     const [{ genres }, health] = await Promise.all([api("/api/genres"), api("/health")]);
     state.genres = genres; renderGenres();
+    $("batch-genre").append(...genres.filter(g => g.profile).map(g => make("option", { value: g.id }, g.name)));
+    if (health.accuracy) $("genre-help").textContent = `The model only suggests. In tests on artists it had never heard, the right genre was one of its three suggestions ${percent.format(health.accuracy.top3_accuracy)} of the time.`;
     const first = genres.find(g => g.profile); if (first) pickGenre(first.id);
-    if (!health.model_available) { say("No genre model is installed yet, so songs cannot be mastered. Train and release one first.", true); $("song").disabled = true; }
+    if (!health.model_available) { say("No genre model is installed yet, so songs cannot be mastered. See the README to set one up.", true); $("song").disabled = true; }
   } catch (error) { say(error.message, true); }
   loadHistory();
 }
